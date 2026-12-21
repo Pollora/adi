@@ -27,6 +27,7 @@ final readonly class AgentDefinition
      * @param  string  $label  Name shown to people; the id when left empty.
      * @param  list<Trigger>  $triggers
      * @param  list<AdminField>  $adminEditable
+     * @param  string|null  $output  Class whose properties describe the answer, or null for free text.
      *
      * @throws InvalidAgentDefinitionException When the agent could not run safely as declared.
      */
@@ -40,6 +41,7 @@ final readonly class AgentDefinition
         public Policy $policy = new Policy,
         public array $triggers = [],
         public array $adminEditable = [],
+        public ?string $output = null,
     ) {
         if (preg_match(self::ID_PATTERN, $id) !== 1) {
             throw InvalidAgentDefinitionException::malformedId($id);

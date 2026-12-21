@@ -18,7 +18,9 @@
         }
     ],
     "require": {
-        "php": "^8.3"
+        "php": "^8.3",
+        "pollora/discovery": "^0.3.1 || ^1.0",
+        "spatie/php-structure-discoverer": "^2.4"
     },
     "require-dev": {
         "laravel/pint": "^1.22",

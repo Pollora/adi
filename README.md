@@ -6,7 +6,7 @@
 
 Autonomous AI agents for WordPress and Pollora. Agents are declared in code, run in the background under a dedicated user, stay within a budget, and leave a trace of every action. The ones that write ask a human first when they should.
 
-> **Status: in design.** Nothing is released yet. The work is planned in five lots; follow them through the [milestones](https://github.com/Pollora/adi/milestones) and the epic issues.
+> **Status: in development.** Nothing is released yet. Agents can be declared; they cannot run. The work is planned in five lots; follow them through the [milestones](https://github.com/Pollora/adi/milestones) and the epic issues.
 
 > Part of [Pollora](https://pollora.dev), the Laravel framework for WordPress. The name comes from the ADI, the *Autonomous Drone Insects* of *Black Mirror* — bees, like everything in Pollora. Ours are designed not to be hijacked.
 
@@ -37,6 +37,29 @@ final class SeoWriter extends BaseAgent
 - **Security modes against prompt injection**, chosen per agent.
 - **AI Act**: technical provenance, proof of human review, public notice when article 50 requires it.
 - **Tests and evaluations**: fake models for unit tests, an anti-injection suite, evaluation datasets.
+
+## Declaring agents
+
+An agent is a class with attributes, or a call to the fluent API. Both give the same definition.
+
+```php
+Adi::agent('seo-writer')
+    ->uses('core/read-content', 'pollora/update-post-meta')
+    ->profile(ModelTier::Standard)
+    ->budget(perMonth: (float) get_option('seo_budget', 15))
+    ->requiresApproval()
+    ->instructions(fn () => view('agents.seo-writer')->render());
+```
+
+A class completes its attributes with what is only known at run time in `configure(AgentBuilder $agent)`. Lists add up, and an argument left out keeps what the attribute said.
+
+Classes are found by [pollora/discovery](https://github.com/Pollora/discovery). Add `AgentDiscovery` to the engine:
+
+```php
+$engine->addDiscovery('agents', new AgentDiscovery(Adi::agents()));
+```
+
+Two agents with the same id, or an ability that is not registered, are errors that name the culprit. Destructive abilities always wait for a human, whatever the declaration says.
 
 ## Packages
 
