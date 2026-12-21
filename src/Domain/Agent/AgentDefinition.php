@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Domain\Agent;
+
+use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
+
+/**
+ * Everything adi knows about an agent, whatever way it was declared.
+ *
+ * Attributes, the fluent API and the admin all produce this object. It holds
+ * plain values only, so discovery can cache it and two declarations of the same
+ * agent can be compared.
+ */
+final readonly class AgentDefinition
+{
+    private const string ID_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\z/';
+
+    private const string ABILITY_PATTERN = '/^[a-z0-9-]+(?:\/[a-z0-9-]+)+\z/';
+
+    public string $label;
+
+    /**
+     * @param  string  $id  Lowercase words separated by dashes, unique on the site.
+     * @param  list<string>  $abilities  The only abilities the agent may call.
+     * @param  string  $label  Name shown to people; the id when left empty.
+     * @param  list<Trigger>  $triggers
+     * @param  list<AdminField>  $adminEditable
+     */
+    public function __construct(
+        public string $id,
+        public string $instructions,
+        public array $abilities = [],
+        string $label = '',
+        public TaskProfile $profile = new TaskProfile,
+        public AgentBudget $budget = new AgentBudget,
+        public Policy $policy = new Policy,
+        public array $triggers = [],
+        public array $adminEditable = [],
+    ) {
+        if (preg_match(self::ID_PATTERN, $id) !== 1) {
+            throw InvalidAgentDefinitionException::malformedId($id);
+        }
+
+        if (trim($instructions) === '') {
+            throw InvalidAgentDefinitionException::missingInstructions($id);
+        }
+
+        foreach ($abilities as $ability) {
+            if (preg_match(self::ABILITY_PATTERN, $ability) !== 1) {
+                throw InvalidAgentDefinitionException::malformedAbility($id, $ability);
+            }
+        }
+
+        // Asking approval for a tool the agent cannot call is a typo that would leave the real one unguarded.
+        foreach ($policy->approvalFor as $ability) {
+            if (! in_array($ability, $abilities, true)) {
+                throw InvalidAgentDefinitionException::approvalForUnusedAbility($id, $ability);
+            }
+        }
+
+        $this->label = trim($label) === '' ? $id : $label;
+    }
+
+    public function mayUse(string $ability): bool
+    {
+        return in_array($ability, $this->abilities, true);
+    }
+
+    public function isAdminEditable(AdminField $field): bool
+    {
+        return in_array($field, $this->adminEditable, true);
+    }
+}

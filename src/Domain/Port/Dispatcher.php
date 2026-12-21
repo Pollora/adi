@@ -1,0 +1,13 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Domain\Port;
+
+/**
+ * Sends a run to the background. Nothing runs in the request that triggered it.
+ */
+interface Dispatcher
+{
+    public function dispatch(string $runId): void;
+}
