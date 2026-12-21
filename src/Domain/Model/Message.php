@@ -23,16 +23,25 @@ final readonly class Message
         public array $toolResults = [],
     ) {}
 
+    /**
+     * What the agent is asked, or the data it works on.
+     */
     public static function user(string $text): self
     {
         return new self(MessageRole::User, $text);
     }
 
+    /**
+     * What the model answered, kept so that it can be sent back on the next call.
+     */
     public static function model(string $text, ToolCall ...$calls): self
     {
         return new self(MessageRole::Model, $text, toolCalls: array_values($calls));
     }
 
+    /**
+     * The results of the calls the model asked for in its last message.
+     */
     public static function toolResults(ToolResult ...$results): self
     {
         return new self(MessageRole::Tool, toolResults: array_values($results));

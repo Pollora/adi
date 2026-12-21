@@ -21,6 +21,9 @@ interface RunStore
      */
     public function add(Run $run): bool;
 
+    /**
+     * The run with this id, or null when there is none.
+     */
     public function find(string $id): ?Run;
 
     /**

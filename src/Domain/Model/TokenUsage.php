@@ -16,6 +16,8 @@ final readonly class TokenUsage
      * @param  int  $output  Every output token, reasoning included.
      * @param  int|null  $cachedInput  The part of the input read from the provider's cache;
      *                                 null when the client does not report it.
+     *
+     * @throws InvalidTokenUsageException When the counts contradict each other.
      */
     public function __construct(
         public int $input,

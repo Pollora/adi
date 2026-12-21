@@ -12,6 +12,9 @@ use Pollora\Adi\Domain\Money;
  */
 final readonly class AgentBudget
 {
+    /**
+     * @throws InvalidAgentDefinitionException When one run may spend more than the month.
+     */
     public function __construct(
         public ?Money $perRun = null,
         public ?Money $perMonth = null,

@@ -9,5 +9,8 @@ namespace Pollora\Adi\Domain\Model;
  */
 final readonly class ModelRef
 {
+    /**
+     * Both names are the ones the client uses, such as `anthropic` and a dated model id.
+     */
     public function __construct(public string $provider, public string $model) {}
 }

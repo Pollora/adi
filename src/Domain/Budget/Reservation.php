@@ -11,6 +11,9 @@ use Pollora\Adi\Domain\Money;
  */
 final readonly class Reservation
 {
+    /**
+     * The id is what the ledger needs to debit or release the amount.
+     */
     public function __construct(
         public string $id,
         public string $runId,

@@ -13,6 +13,9 @@ use Throwable;
  */
 final class ModelCallException extends RuntimeException
 {
+    /**
+     * Built with temporary() or permanent(), so that the choice is always explicit.
+     */
     private function __construct(string $message, public readonly bool $retryable, ?Throwable $previous)
     {
         parent::__construct($message, previous: $previous);
@@ -34,6 +37,9 @@ final class ModelCallException extends RuntimeException
         return new self(self::describe($model, $detail), false, $previous);
     }
 
+    /**
+     * The message shared by both kinds of failure.
+     */
     private static function describe(ModelRef $model, string $detail): string
     {
         return sprintf('Call to %s/%s failed: %s', $model->provider, $model->model, $detail);

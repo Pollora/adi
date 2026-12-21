@@ -13,6 +13,9 @@ use Pollora\Adi\Domain\Exception\InvalidRunInputException;
  */
 final readonly class IdempotencyKey
 {
+    /**
+     * Built from the work with for(), or read back with fromString().
+     */
     private function __construct(public string $value) {}
 
     /**
@@ -20,6 +23,8 @@ final readonly class IdempotencyKey
      * @param  array<array-key, mixed>  $inputs  Order of the keys does not matter, order of a list does.
      * @param  string  $occurrence  Tells apart two legitimate runs that are otherwise identical. A
      *                              schedule passes its due date, or its second run would be a duplicate.
+     *
+     * @throws InvalidRunInputException When the inputs cannot be written as JSON.
      */
     public static function for(string $agentId, Trigger $trigger, string $object = '', array $inputs = [], string $occurrence = ''): self
     {
@@ -37,6 +42,8 @@ final readonly class IdempotencyKey
 
     /**
      * A key read back from storage.
+     *
+     * @throws InvalidRunInputException When the value is not a key.
      */
     public static function fromString(string $value): self
     {
@@ -47,6 +54,9 @@ final readonly class IdempotencyKey
         return new self($value);
     }
 
+    /**
+     * Whether both keys stand for the same work.
+     */
     public function equals(self $other): bool
     {
         return $this->value === $other->value;

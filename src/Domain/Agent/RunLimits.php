@@ -11,6 +11,9 @@ use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
  */
 final readonly class RunLimits
 {
+    /**
+     * @throws InvalidAgentDefinitionException When a limit is below 1.
+     */
     public function __construct(
         public int $maxSteps = 20,
         public int $maxSeconds = 300,

@@ -33,11 +33,17 @@ enum RunStatus: string
         };
     }
 
+    /**
+     * Whether a run may go from this status to the given one.
+     */
     public function canBecome(self $status): bool
     {
         return in_array($status, $this->next(), true);
     }
 
+    /**
+     * Whether the run is over and nothing can follow.
+     */
     public function isFinal(): bool
     {
         return $this->next() === [];

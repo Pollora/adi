@@ -27,6 +27,8 @@ final readonly class AgentDefinition
      * @param  string  $label  Name shown to people; the id when left empty.
      * @param  list<Trigger>  $triggers
      * @param  list<AdminField>  $adminEditable
+     *
+     * @throws InvalidAgentDefinitionException When the agent could not run safely as declared.
      */
     public function __construct(
         public string $id,
@@ -63,11 +65,17 @@ final readonly class AgentDefinition
         $this->label = trim($label) === '' ? $id : $label;
     }
 
+    /**
+     * Whether the agent was given this ability.
+     */
     public function mayUse(string $ability): bool
     {
         return in_array($ability, $this->abilities, true);
     }
 
+    /**
+     * Whether the admin may change this setting. Anything not listed is locked.
+     */
     public function isAdminEditable(AdminField $field): bool
     {
         return in_array($field, $this->adminEditable, true);

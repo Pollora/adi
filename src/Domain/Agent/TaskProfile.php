@@ -14,6 +14,9 @@ use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
  */
 final readonly class TaskProfile
 {
+    /**
+     * @throws InvalidAgentDefinitionException When the context size is negative.
+     */
     public function __construct(
         public ModelTier $tier = ModelTier::Standard,
         public DataSensitivity $sensitivity = DataSensitivity::Internal,

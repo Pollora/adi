@@ -24,6 +24,9 @@ final readonly class ModelResponse
         public bool $truncated = false,
     ) {}
 
+    /**
+     * Whether the model waits for tool results before it can go on.
+     */
     public function wantsTools(): bool
     {
         return $this->toolCalls !== [];

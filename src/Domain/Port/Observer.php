@@ -11,5 +11,8 @@ use Pollora\Adi\Domain\Run\RunEvent;
  */
 interface Observer
 {
+    /**
+     * Receive a fact. An observer that fails must not stop the run.
+     */
     public function notify(RunEvent $event): void;
 }

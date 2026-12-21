@@ -9,5 +9,8 @@ namespace Pollora\Adi\Domain\Port;
  */
 interface Dispatcher
 {
+    /**
+     * Queue the run. Only its id travels, so the worker reads its current state.
+     */
     public function dispatch(string $runId): void;
 }

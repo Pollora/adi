@@ -101,6 +101,9 @@ final readonly class Run
         return $this->with($this->status, $this->cost->plus($cost), $this->steps + 1, $at, $this->reason);
     }
 
+    /**
+     * Copy the run with what changed, its identity and inputs kept.
+     */
     private function with(RunStatus $status, Money $cost, int $steps, DateTimeImmutable $at, ?string $reason): self
     {
         return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason);
