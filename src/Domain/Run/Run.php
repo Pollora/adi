@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Domain\Run;
+
+use DateTimeImmutable;
+use Pollora\Adi\Domain\Agent\Trigger;
+use Pollora\Adi\Domain\Exception\InvalidRunTransitionException;
+use Pollora\Adi\Domain\Money;
+
+/**
+ * One execution of an agent.
+ *
+ * Immutable: each change returns a new run, so a store can compare the state it
+ * read with the one it writes.
+ */
+final readonly class Run
+{
+    /**
+     * @param  array<array-key, mixed>  $inputs
+     * @param  int|null  $initiatedBy  The user who asked for the run, whose rights then bound it.
+     */
+    private function __construct(
+        public string $id,
+        public string $agentId,
+        public Trigger $trigger,
+        public IdempotencyKey $key,
+        public array $inputs,
+        public ?int $initiatedBy,
+        public RunStatus $status,
+        public Money $cost,
+        public int $steps,
+        public DateTimeImmutable $queuedAt,
+        public DateTimeImmutable $changedAt,
+        public ?string $reason,
+    ) {}
+
+    /**
+     * @param  array<array-key, mixed>  $inputs
+     */
+    public static function queue(
+        string $id,
+        string $agentId,
+        Trigger $trigger,
+        IdempotencyKey $key,
+        DateTimeImmutable $at,
+        array $inputs = [],
+        ?int $initiatedBy = null,
+    ): self {
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, RunStatus::Queued, Money::zero(), 0, $at, $at, null);
+    }
+
+    /**
+     * Rebuild a run read from storage.
+     *
+     * @param  array<array-key, mixed>  $inputs
+     */
+    public static function restore(
+        string $id,
+        string $agentId,
+        Trigger $trigger,
+        IdempotencyKey $key,
+        array $inputs,
+        ?int $initiatedBy,
+        RunStatus $status,
+        Money $cost,
+        int $steps,
+        DateTimeImmutable $queuedAt,
+        DateTimeImmutable $changedAt,
+        ?string $reason,
+    ): self {
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason);
+    }
+
+    /**
+     * @param  string|null  $reason  Why, in words an administrator can read.
+     *
+     * @throws InvalidRunTransitionException
+     */
+    public function become(RunStatus $status, DateTimeImmutable $at, ?string $reason = null): self
+    {
+        if (! $this->status->canBecome($status)) {
+            throw InvalidRunTransitionException::between($this->id, $this->status, $status);
+        }
+
+        return $this->with($status, $this->cost, $this->steps, $at, $reason);
+    }
+
+    /**
+     * Record one model call.
+     *
+     * @throws InvalidRunTransitionException When the run is not running.
+     */
+    public function step(Money $cost, DateTimeImmutable $at): self
+    {
+        if ($this->status !== RunStatus::Running) {
+            throw InvalidRunTransitionException::stepOutsideRunning($this->id, $this->status);
+        }
+
+        return $this->with($this->status, $this->cost->plus($cost), $this->steps + 1, $at, $this->reason);
+    }
+
+    /**
+     * Copy the run with what changed, its identity and inputs kept.
+     */
+    private function with(RunStatus $status, Money $cost, int $steps, DateTimeImmutable $at, ?string $reason): self
+    {
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason);
+    }
+}
