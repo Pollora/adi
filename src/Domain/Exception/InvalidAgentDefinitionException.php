@@ -45,6 +45,30 @@ final class InvalidAgentDefinitionException extends InvalidArgumentException
     }
 
     /**
+     * The attribute was put on a class that cannot describe an agent.
+     */
+    public static function notAnAgentClass(string $class, string $base): self
+    {
+        return new self(sprintf('%s is declared as an agent but does not extend %s.', $class, $base));
+    }
+
+    /**
+     * Without the attribute, the agent has no id.
+     */
+    public static function missingAgentAttribute(string $class): self
+    {
+        return new self(sprintf('%s has no #[Agent] attribute.', $class));
+    }
+
+    /**
+     * The answer of the model could not be given a shape.
+     */
+    public static function unknownOutputClass(string $id, string $class): self
+    {
+        return new self(sprintf('Agent "%s" answers with the class "%s", which does not exist.', $id, $class));
+    }
+
+    /**
      * Every trigger but the manual one points at a hook, a schedule, a command or a mission.
      */
     public static function unnamedTrigger(TriggerType $type): self
