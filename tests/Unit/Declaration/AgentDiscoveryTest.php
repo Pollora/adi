@@ -27,7 +27,8 @@ function discoverAgents(string $directory, string $cache): AgentRegistry
 }
 
 beforeEach(function (): void {
-    $this->root = sys_get_temp_dir().'/adi-'.bin2hex(random_bytes(6));
+    // The real path: on macOS the temporary directory is a symlink, and the cache is keyed by path.
+    $this->root = realpath(sys_get_temp_dir()).'/adi-'.bin2hex(random_bytes(6));
     $this->namespace = 'AdiScan'.bin2hex(random_bytes(4));
     mkdir($this->root.'/agents', recursive: true);
     mkdir($this->root.'/cache');
