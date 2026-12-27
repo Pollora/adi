@@ -14,6 +14,7 @@ use Pollora\Adi\Domain\Exception\BudgetLedgerException;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\BudgetLedger;
 use Pollora\Adi\Domain\Run\Run;
+use Throwable;
 use wpdb;
 
 /**
@@ -31,6 +32,12 @@ final class WpdbBudgetLedger implements BudgetLedger
 {
     /** A transaction chosen as the victim of a deadlock is run again. */
     private const int ATTEMPTS = 3;
+
+    /** Expired reservations read at a time. */
+    private const int BATCH = 100;
+
+    /** What MySQL and MariaDB say when a transaction is worth running again. */
+    private const array TRANSIENT = ['Deadlock', 'Lock wait timeout'];
 
     /** @var Closure(): DateTimeImmutable */
     private readonly Closure $now;
@@ -91,6 +98,7 @@ final class WpdbBudgetLedger implements BudgetLedger
      * {@inheritDoc}
      *
      * A reservation is for one call: it is debited once, and a second debit changes nothing.
+     * A reservation the ledger does not hold is an error: the money was spent and cannot be booked.
      *
      * @throws BudgetLedgerException
      */
@@ -99,7 +107,11 @@ final class WpdbBudgetLedger implements BudgetLedger
         $this->transaction(function () use ($reservation, $cost): void {
             $row = $this->locked($reservation->id);
 
-            if ($row === null || $row['debited'] !== null) {
+            if ($row === null) {
+                throw BudgetLedgerException::unknownReservation($reservation->id);
+            }
+
+            if ($row['debited'] !== null) {
                 return;
             }
 
@@ -139,17 +151,25 @@ final class WpdbBudgetLedger implements BudgetLedger
      */
     public function releaseExpired(): int
     {
-        $ids = $this->database->get_col($this->database->prepare(
-            'SELECT id FROM %i WHERE released = 0 AND expires_at <= %s LIMIT 100',
-            $this->schema->ledger(),
-            $this->utc(),
-        ));
+        $released = 0;
 
-        foreach ($ids as $id) {
-            $this->giveBack((string) $id);
-        }
+        do {
+            $ids = $this->database->get_col($this->database->prepare(
+                'SELECT id FROM %i WHERE released = 0 AND expires_at <= %s LIMIT %d',
+                $this->schema->ledger(),
+                $this->utc(),
+                self::BATCH,
+            ));
+            $this->checkRead();
 
-        return count($ids);
+            foreach ($ids as $id) {
+                $this->giveBack((string) $id);
+            }
+
+            $released += count($ids);
+        } while (count($ids) === self::BATCH);
+
+        return $released;
     }
 
     /**
@@ -211,6 +231,7 @@ final class WpdbBudgetLedger implements BudgetLedger
 
                 if ($taken === 0 && $cap instanceof Money) {
                     $used = (int) $this->database->get_var($this->database->prepare('SELECT spent + reserved FROM %i WHERE envelope = %s', $this->schema->budgets(), $envelope));
+                    $this->checkRead();
 
                     return Money::micros(max(0, $cap->micros - $used));
                 }
@@ -251,13 +272,33 @@ final class WpdbBudgetLedger implements BudgetLedger
                 $this->write(! $keep instanceof Closure || $keep($result) ? 'COMMIT' : 'ROLLBACK');
 
                 return $result;
-            } catch (BudgetLedgerException $exception) {
+            } catch (Throwable $exception) {
                 $this->database->query('ROLLBACK');
 
-                if ($attempt === self::ATTEMPTS || ! str_contains($exception->getMessage(), 'Deadlock')) {
+                if ($attempt === self::ATTEMPTS || ! $this->isTransient($exception)) {
                     throw $exception;
                 }
             }
+        }
+    }
+
+    /**
+     * Whether the database refused for a reason that passes.
+     */
+    private function isTransient(Throwable $exception): bool
+    {
+        return array_any(self::TRANSIENT, static fn (string $reason): bool => str_contains($exception->getMessage(), $reason));
+    }
+
+    /**
+     * A read that failed looks like a read that found nothing: tell them apart.
+     *
+     * @throws BudgetLedgerException
+     */
+    private function checkRead(): void
+    {
+        if ($this->database->last_error !== '') {
+            throw BudgetLedgerException::readFailed($this->database->last_error);
         }
     }
 
@@ -288,6 +329,7 @@ final class WpdbBudgetLedger implements BudgetLedger
     private function locked(string $id): ?array
     {
         $row = $this->database->get_row($this->database->prepare('SELECT * FROM %i WHERE id = %s FOR UPDATE', $this->schema->ledger(), $id), ARRAY_A);
+        $this->checkRead();
 
         return is_array($row) ? $row : null;
     }

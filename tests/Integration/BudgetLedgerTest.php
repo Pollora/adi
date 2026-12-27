@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Exception\BudgetExceededException;
+use Pollora\Adi\Domain\Exception\BudgetLedgerException;
+use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
+use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
+
+require_once __DIR__.'/run.php';
+
+/**
+ * Start the worker script in its own PHP process.
+ *
+ * @return array{resource, resource} The process and its output.
+ */
+function worker(string ...$arguments): array
+{
+    $process = proc_open([PHP_BINARY, __DIR__.'/worker.php', ...$arguments], [1 => ['pipe', 'w'], 2 => STDERR], $pipes);
+    expect($process)->toBeResource();
+
+    return [$process, $pipes[1]];
+}
+
+/** Spent and reserved together, on the month of an agent, in micros. */
+function committed(string $agent): int
+{
+    global $wpdb;
+
+    return (int) $wpdb->get_var($wpdb->prepare(
+        'SELECT spent + reserved FROM %i WHERE envelope = %s',
+        (new LedgerSchema($wpdb))->budgets(),
+        "agent:{$agent}:".(new DateTimeImmutable('now', wp_timezone()))->format('Y-m'),
+    ));
+}
+
+beforeEach(function (): void {
+    global $wpdb;
+
+    (new LedgerSchema($wpdb))->install();
+    $this->ledger = new WpdbBudgetLedger($wpdb);
+    $this->agent = 'it-'.bin2hex(random_bytes(6));
+});
+
+it('never lets concurrent processes take more than the envelope holds', function (): void {
+    $start = (string) (time() + 3);
+    $workers = array_map(fn (): array => worker('race', $this->agent, $start), range(1, 8));
+    $taken = 0;
+
+    foreach ($workers as [$process, $output]) {
+        $report = json_decode((string) stream_get_contents($output), true);
+        proc_close($process);
+
+        expect($report['errors'])->toBe([]);
+        $taken += $report['taken'];
+    }
+
+    // 1600 attempts for 1000 places.
+    expect($taken)->toBe(1000)->and(committed($this->agent))->toBe(10_000_000);
+});
+
+it('throws, rather than dropping a cost, while another process holds the reservation', function (): void {
+    global $wpdb;
+
+    $reservation = $this->ledger->reserve(integrationRun($this->agent), new AgentBudget, Money::of(1));
+    $flag = sys_get_temp_dir().'/adi-hold-'.$this->agent;
+    [$process] = worker('hold', $reservation->id, $flag);
+
+    for ($i = 0; $i < 100 && ! file_exists($flag); $i++) {
+        usleep(100_000);
+    }
+
+    expect(file_exists($flag))->toBeTrue();
+    $wpdb->query('SET SESSION innodb_lock_wait_timeout = 1');
+    $shown = $wpdb->suppress_errors(true);
+
+    try {
+        expect(fn () => $this->ledger->debit($reservation, Money::of(0.5)))->toThrow(BudgetLedgerException::class, 'Lock wait timeout');
+    } finally {
+        $wpdb->suppress_errors($shown);
+        $wpdb->query('SET SESSION innodb_lock_wait_timeout = 50');
+        proc_close($process);
+        unlink($flag);
+    }
+
+    // Once the lock is gone the cost is booked.
+    $this->ledger->debit($reservation, Money::of(0.5));
+    $this->ledger->release($reservation);
+
+    expect(committed($this->agent))->toBe(500_000);
+});
+
+it('gives back the reservation of a process that never settled it', function (): void {
+    global $wpdb;
+
+    $brief = new WpdbBudgetLedger($wpdb, lifetime: 1);
+    $budget = new AgentBudget(perMonth: Money::of(1));
+    $brief->reserve(integrationRun($this->agent), $budget, Money::of(1));
+
+    expect(fn () => $brief->reserve(integrationRun($this->agent), $budget, Money::of(1)))->toThrow(BudgetExceededException::class);
+
+    sleep(2);
+    $brief->reserve(integrationRun($this->agent), $budget, Money::of(1));
+
+    expect(committed($this->agent))->toBe(1_000_000);
+});

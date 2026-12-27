@@ -3,3 +3,4 @@ vendor/*
 composer.lock
 # Pollora harness reports
 /.harness/
+.phpunit.cache/

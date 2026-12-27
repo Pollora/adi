@@ -61,6 +61,24 @@ $engine->addDiscovery('agents', new AgentDiscovery(Adi::agents()));
 
 Two agents with the same id, or an ability that is not registered, are errors that name the culprit. Destructive abilities always wait for a human, whatever the declaration says.
 
+## Budgets
+
+`WpdbBudgetLedger` sets an amount aside before a call to a model, and books what it cost afterwards. It draws from the run, the agent for the month and, when you give one, the site for the month; an amount is taken from all of them or from none. An agent with no `#[Budget]` has no cap of its own.
+
+```php
+global $wpdb;
+
+(new LedgerSchema($wpdb))->install(); // on activation, or when your code boots
+
+$ledger = new WpdbBudgetLedger($wpdb, siteMonthly: Money::of(100));
+$prices = new ConfiguredPricingSource(['anthropic/some-model' => ['input' => 3, 'output' => 15]]);
+$reservation = $ledger->reserve($run, $budget, (new CostEstimator($prices))->estimate($request));
+```
+
+Prices are per million tokens, in the currency of the budgets. A model with no price is refused. A reservation nobody settles is given back after an hour. Do not call the ledger inside a database transaction of yours: MySQL would commit it.
+
+The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress composer test:integration`.
+
 ## Packages
 
 | Package | Role |

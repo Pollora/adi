@@ -23,6 +23,11 @@ if (! class_exists('wpdb')) {
         /** @var list<string> Errors to answer with, one per statement that contains the key. */
         public array $failures = [];
 
+        /** @var list<string> Errors for the next reads of a reservation. */
+        public array $readFailures = [];
+
+        public bool $tablesMissing = false;
+
         /** @var array{0: array<string, array{spent: int, reserved: int}>, 1: array<string, array<string, mixed>>}|null */
         private ?array $snapshot = null;
 
@@ -34,6 +39,8 @@ if (! class_exists('wpdb')) {
         public function query(string $prepared): int|false
         {
             [$statement, $values] = json_decode($prepared, true) ?? [$prepared, []];
+            // As the real one does: each query starts without an error.
+            $this->last_error = '';
 
             if ($this->failures !== [] && str_starts_with($statement, 'UPDATE')) {
                 $this->last_error = array_shift($this->failures);
@@ -75,9 +82,14 @@ if (! class_exists('wpdb')) {
             return 1;
         }
 
-        public function get_var(string $prepared): int
+        public function get_var(string $prepared): int|string|null
         {
-            [, $values] = json_decode($prepared, true);
+            [$statement, $values] = json_decode($prepared, true);
+            $this->last_error = '';
+
+            if (str_starts_with($statement, 'SHOW TABLES')) {
+                return $this->tablesMissing ? null : stripslashes($values[0]);
+            }
 
             return $this->envelopes[$values[1]]['spent'] + $this->envelopes[$values[1]]['reserved'];
         }
@@ -88,8 +100,9 @@ if (! class_exists('wpdb')) {
         public function get_row(string $prepared, string $output): ?array
         {
             [, $values] = json_decode($prepared, true);
+            $this->last_error = (string) array_shift($this->readFailures);
 
-            return $this->reservations[$values[1]] ?? null;
+            return $this->last_error === '' ? $this->reservations[$values[1]] ?? null : null;
         }
 
         /**
@@ -98,8 +111,15 @@ if (! class_exists('wpdb')) {
         public function get_col(string $prepared): array
         {
             [, $values] = json_decode($prepared, true);
+            $this->last_error = '';
+            $expired = array_filter($this->reservations, static fn (array $row): bool => $row['released'] === 0 && $row['expires_at'] <= $values[1]);
 
-            return array_keys(array_filter($this->reservations, static fn (array $row): bool => $row['released'] === 0 && $row['expires_at'] <= $values[1]));
+            return array_slice(array_keys($expired), 0, $values[2]);
+        }
+
+        public function esc_like(string $text): string
+        {
+            return addcslashes($text, '_%');
         }
 
         public function get_charset_collate(): string

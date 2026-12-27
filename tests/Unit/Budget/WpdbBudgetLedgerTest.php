@@ -118,10 +118,38 @@ it('gives back what nobody settled when the room is needed, and still counts a l
         ->and(envelope($this->database, 'agent:writer:2026-12'))->toBe([0.25, 1]);
 });
 
-it('ignores a reservation it does not know', function (): void {
-    $this->ledger->debit(new Reservation('gone', 'r1', unit(1)), unit(1));
+it('refuses to book a cost on a reservation it does not hold, and releases it quietly', function (): void {
+    $gone = new Reservation('gone', 'r1', unit(1));
+    $this->ledger->release($gone);
 
-    expect($this->database->envelopes)->toBe([]);
+    expect(fn () => $this->ledger->debit($gone, unit(1)))->toThrow(BudgetLedgerException::class, 'holds no reservation "gone"');
+});
+
+it('does not take a failed read for a missing reservation', function (): void {
+    $reservation = $this->ledger->reserve(budgetRun(), $this->budget, unit(1));
+    $this->database->readFailures = ['Server has gone away'];
+
+    expect(fn () => $this->ledger->debit($reservation, unit(0.5)))->toThrow(BudgetLedgerException::class, 'could not be read: Server has gone away')
+        ->and(envelope($this->database, 'run:r1'))->toBe([0, 1]);
+});
+
+it('reads again after a lock wait timeout', function (): void {
+    $reservation = $this->ledger->reserve(budgetRun(), $this->budget, unit(1));
+    $this->database->readFailures = ['Lock wait timeout exceeded; try restarting transaction'];
+    $this->ledger->debit($reservation, unit(0.5));
+
+    expect(envelope($this->database, 'run:r1'))->toBe([0.5, 0.5]);
+});
+
+it('gives back every expired reservation, however many', function (): void {
+    foreach (range(1, 101) as $ignored) {
+        $this->ledger->reserve(budgetRun(), new AgentBudget, unit(0.01));
+    }
+
+    $this->clock = $this->clock->modify('+10 minutes');
+
+    expect($this->ledger->releaseExpired())->toBe(101)
+        ->and(envelope($this->database, 'run:r1'))->toBe([0, 0]);
 });
 
 it('starts again after a deadlock, and gives up on any other failure', function (): void {

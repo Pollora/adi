@@ -18,4 +18,28 @@ final class BudgetLedgerException extends RuntimeException
     {
         return new self(sprintf('The budget ledger could not be written: %s', $reason));
     }
+
+    /**
+     * With what the database said.
+     */
+    public static function readFailed(string $reason): self
+    {
+        return new self(sprintf('The budget ledger could not be read: %s', $reason));
+    }
+
+    /**
+     * A cost was reported for money the ledger never set aside.
+     */
+    public static function unknownReservation(string $id): self
+    {
+        return new self(sprintf('The budget ledger holds no reservation "%s".', $id));
+    }
+
+    /**
+     * The tables are not there after they were asked for.
+     */
+    public static function missingTable(string $table): self
+    {
+        return new self(sprintf('The budget ledger table "%s" could not be created.', $table));
+    }
 }

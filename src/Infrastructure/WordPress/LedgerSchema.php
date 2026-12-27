@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pollora\Adi\Infrastructure\WordPress;
 
+use Pollora\Adi\Domain\Exception\BudgetLedgerException;
 use wpdb;
 
 /**
@@ -24,6 +25,8 @@ final class LedgerSchema
 
     /**
      * Create or update the tables. Cheap once done: call it when your code boots or is activated.
+     *
+     * @throws BudgetLedgerException
      */
     public function install(): void
     {
@@ -63,6 +66,13 @@ final class LedgerSchema
             $this->ledger(),
             $collate,
         ));
+
+        // dbDelta() reports nothing on failure: look for the tables before recording that they are there.
+        foreach ([$this->budgets(), $this->ledger()] as $table) {
+            if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
+                throw BudgetLedgerException::missingTable($table);
+            }
+        }
 
         update_option(self::VERSION_OPTION, self::VERSION);
     }
