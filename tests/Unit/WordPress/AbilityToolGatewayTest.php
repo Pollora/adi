@@ -150,3 +150,17 @@ it('gives the model plain data, and cuts what is too long without breaking a cha
         ->and(mb_check_encoding($cut['partial'], 'UTF-8'))->toBeTrue()
         ->and(strlen($cut['partial']))->toBeLessThanOrEqual(60);
 });
+
+it('returns a failure when the agent user cannot be made, and runs nothing', function (): void {
+    Functions\when('get_option')->justReturn(0);
+    Functions\when('get_role')->justReturn(new stdClass);
+    Functions\when('username_exists')->justReturn(false);
+    Functions\when('wp_insert_user')->justReturn(new WP_Error('existing_user_login', 'Taken.'));
+    Functions\when('wp_generate_password')->justReturn('x');
+
+    $result = $this->gateway->execute(new ToolCall('1', 'site/write', ['title' => 'A']), adiRun());
+
+    expect($result->error)->toBe('This site has no user to run the ability as.')
+        ->and($this->abilities['site/write']->executions)->toBe([])
+        ->and($this->user)->toBe(3);
+});

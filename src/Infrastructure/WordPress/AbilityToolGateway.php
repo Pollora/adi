@@ -6,6 +6,7 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 
 use Closure;
 use Pollora\Adi\AgentRegistry;
+use Pollora\Adi\Domain\Exception\AgentAccountException;
 use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Tool\ToolCall;
@@ -84,11 +85,12 @@ final class AbilityToolGateway implements ToolGateway
 
         // An ability without an input schema refuses any input, even an empty one.
         $input = $call->arguments === [] && $ability->get_input_schema() === [] ? null : $call->arguments;
-        $agentUser = $this->account->id();
         $previousUser = get_current_user_id();
         $ceiling = null;
 
         try {
+            $agentUser = $this->account->id();
+
             if ($run->initiatedBy !== null && $run->initiatedBy !== $agentUser) {
                 wp_set_current_user($run->initiatedBy);
 
@@ -103,6 +105,8 @@ final class AbilityToolGateway implements ToolGateway
             wp_set_current_user($agentUser);
 
             return $this->result($call, $ability->execute($input));
+        } catch (AgentAccountException) {
+            return ToolResult::failure($call, 'This site has no user to run the ability as.');
         } catch (Throwable) {
             // The message may hold a query, a path or a key: none of it goes to the model.
             return ToolResult::failure($call, 'The ability stopped on an error.');
