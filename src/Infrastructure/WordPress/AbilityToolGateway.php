@@ -89,7 +89,7 @@ final class AbilityToolGateway implements ToolGateway
         $ceiling = null;
 
         try {
-            $agentUser = $this->account->id();
+            $agentUser = $this->account->id($run->agentId);
 
             if ($run->initiatedBy !== null && $run->initiatedBy !== $agentUser) {
                 wp_set_current_user($run->initiatedBy);

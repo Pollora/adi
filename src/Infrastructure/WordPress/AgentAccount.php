@@ -9,11 +9,11 @@ use WP_Error;
 use WP_User;
 
 /**
- * The WordPress user agents act as, with the `adi_agent` role.
+ * The WordPress user each agent acts as, one per agent, with the `adi_agent` role.
  *
- * It starts with no right beyond reading. A site grants what its agents need to
- * the role, such as `wp cap add adi_agent edit_posts`, and every ability still
- * checks it.
+ * It starts with no right beyond reading. A site grants each agent what it needs
+ * on its own account, such as `wp user add-cap adi-writer edit_posts`, so that
+ * one agent never holds what another was given, and every ability still checks it.
  *
  * Nobody signs in with it: its password is random and kept nowhere, its address
  * cannot receive mail, and register() closes the other ways in.
@@ -22,15 +22,18 @@ final class AgentAccount
 {
     public const string ROLE = 'adi_agent';
 
-    private const string LOGIN = 'adi-agent';
+    private const string LOGIN_PREFIX = 'adi-';
 
-    private const string USER_OPTION = 'pollora_adi_agent_user';
+    /** WordPress refuses a login over 60 characters; a suffix may still be added. */
+    private const int LOGIN_LENGTH = 50;
 
-    /** Tells our user apart from one that only took the name. */
+    private const string USER_OPTION_PREFIX = 'pollora_adi_agent_user_';
+
+    /** Holds the agent's id: tells its user apart from one that only took the name. */
     private const string MARKER = 'pollora_adi_agent';
 
     /**
-     * Refuse sign-in, password reset and application passwords to the agent user.
+     * Refuse sign-in, password reset and application passwords to agent users.
      */
     public function register(): void
     {
@@ -40,23 +43,25 @@ final class AgentAccount
     }
 
     /**
-     * The id of the agent user, created on first use.
+     * The id of the user of an agent, created on first use.
+     *
+     * @param  string  $agent  Id of the agent, as declared.
      *
      * @throws AgentAccountException
      */
-    public function id(): int
+    public function id(string $agent): int
     {
-        return $this->existing() ?? $this->create();
+        return $this->existing($agent) ?? $this->create($agent);
     }
 
     /**
-     * The agent user already there, if any. An id that lost its marker is not trusted.
+     * The user of this agent already there, if any. An id that lost its marker is not trusted.
      */
-    private function existing(): ?int
+    private function existing(string $agent): ?int
     {
-        $id = (int) get_option(self::USER_OPTION, 0);
+        $id = (int) get_option(self::USER_OPTION_PREFIX.$agent, 0);
 
-        return $id > 0 && $this->isAgent($id) ? $id : null;
+        return $id > 0 && get_user_meta($id, self::MARKER, true) === $agent ? $id : null;
     }
 
     /**
@@ -64,7 +69,7 @@ final class AgentAccount
      */
     private function isAgent(int $userId): bool
     {
-        return (bool) get_user_meta($userId, self::MARKER, true);
+        return (string) get_user_meta($userId, self::MARKER, true) !== '';
     }
 
     /**
@@ -73,33 +78,34 @@ final class AgentAccount
      *
      * @throws AgentAccountException
      */
-    private function create(): int
+    private function create(string $agent): int
     {
         if (get_role(self::ROLE) === null) {
             add_role(self::ROLE, 'AI agent', ['read' => true]);
         }
 
-        $login = self::LOGIN;
+        $name = substr(self::LOGIN_PREFIX.$agent, 0, self::LOGIN_LENGTH);
+        $login = $name;
 
         while (username_exists($login) !== false) {
-            $login = self::LOGIN.'-'.strtolower(wp_generate_password(6, false));
+            $login = $name.'-'.strtolower(wp_generate_password(6, false));
         }
 
         $id = wp_insert_user([
             'user_login' => $login,
             'user_pass' => wp_generate_password(64, true, true),
             'user_email' => $login.'@adi.invalid',
-            'display_name' => 'AI agent',
+            'display_name' => sprintf('AI agent (%s)', $agent),
             'role' => self::ROLE,
         ]);
 
         if ($id instanceof WP_Error) {
             // Two first runs at once: the other one may have just made it.
-            return $this->existing() ?? throw AgentAccountException::notCreated($id->get_error_message());
+            return $this->existing($agent) ?? throw AgentAccountException::notCreated($id->get_error_message());
         }
 
-        update_user_meta($id, self::MARKER, 1);
-        update_option(self::USER_OPTION, $id);
+        update_user_meta($id, self::MARKER, $agent);
+        update_option(self::USER_OPTION_PREFIX.$agent, $id, false);
 
         return $id;
     }
