@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pollora\Adi\Domain\Budget;
 
+use JsonException;
 use Pollora\Adi\Domain\Exception\UnpricedModelException;
 use Pollora\Adi\Domain\Model\ModelRequest;
 use Pollora\Adi\Domain\Model\TokenUsage;
@@ -11,12 +12,12 @@ use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\PricingSource;
 
 /**
- * What a call to a model may cost at most, to set aside before making it.
+ * What a call to a model is likely to cost at most, to set aside before making it.
  *
- * The prompt is counted as one token for two bytes, which is more than the
- * tokenizers in use produce for prose, code or non-Latin text, and the answer
- * as long as the request allows. The real cost, debited afterwards, is what
- * the provider reports.
+ * The prompt is counted as one token for two bytes, a cautious figure for prose
+ * and code but no guarantee for every text, and the answer as long as the
+ * request allows. The real cost, debited afterwards even above the estimate, is
+ * what the provider reports.
  */
 final class CostEstimator
 {
@@ -29,13 +30,14 @@ final class CostEstimator
 
     /**
      * @throws UnpricedModelException
+     * @throws JsonException When the request cannot be measured: it is not sent.
      */
     public function estimate(ModelRequest $request): Money
     {
         $price = $this->prices->priceOf($request->model) ?? throw UnpricedModelException::for($request->model);
         $prompt = [$request->instructions, $request->messages, $request->tools, $request->outputSchema];
         // Accented and non-Latin text stays as sent: escaped, it would count three times over.
-        $bytes = strlen((string) json_encode($prompt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        $bytes = strlen(json_encode($prompt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
         $input = intdiv($bytes, self::BYTES_PER_TOKEN) + self::TOKENS_PER_ENTRY * (1 + count($request->messages) + count($request->tools));
 
         return $price->costOf(new TokenUsage($input, $request->maxOutputTokens));

@@ -45,7 +45,7 @@ beforeEach(function (): void {
         $this->switches[] = $id;
     });
     Functions\when('get_option')->justReturn(AGENT_USER);
-    Functions\when('get_user_meta')->justReturn('1');
+    Functions\when('get_user_meta')->justReturn('writer');
     Functions\when('wp_json_encode')->alias(static fn (mixed $value): string|false => json_encode($value));
 
     $agents = new AgentRegistry;

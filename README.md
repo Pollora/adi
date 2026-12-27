@@ -29,7 +29,7 @@ final class SeoWriter extends BaseAgent
 ```
 
 - **Agents in code**, with PHP attributes or a fluent API, versioned and tested like the rest of the project. Agents can also be created in the admin with [AdiTrainer](https://github.com/Pollora/adi-trainer), within the limits the developer sets.
-- **Abilities as tools.** Agents act only through WordPress abilities they are allowed to use, under a dedicated `adi_agent` user.
+- **Abilities as tools.** Agents act only through WordPress abilities they are allowed to use, under a dedicated user per agent.
 - **Budgets** per site, agent, mission and step, reserved before every model call.
 - **Model routing** from the task's profile: the code never names a model.
 - **Missions** that chain several agents, built on the [Neuron AI](https://github.com/neuron-core/neuron-ai) workflow engine, with human checkpoints.
@@ -63,7 +63,7 @@ Two agents with the same id, or an ability that is not registered, are errors th
 
 ## Running abilities
 
-`AbilityToolGateway` runs a tool as the agent user, which has the `adi_agent` role. The role starts with `read` only: grant it what your agents need, for instance `wp cap add adi_agent edit_posts`. Call `(new AgentAccount)->register()` when your code boots, to close sign-in, password reset and application passwords to that user.
+`AbilityToolGateway` runs a tool as the user of the agent: one per agent, named `adi-{agent}`, with the `adi_agent` role, created on its first use. The role reads only: grant each agent what it needs on its own account, for instance `wp user add-cap adi-writer edit_posts`. Call `(new AgentAccount)->register()` when your code boots, to close sign-in, password reset and application passwords to those users.
 
 A call goes through when the agent declares the ability and the ability accepts the agent user. A run someone asked for is also checked against that person, and while the ability runs the agent user has no capability they lack. This bounds what an ability checks with capabilities: one that reads or writes without checking any gives the same to the agent as to anyone allowed to call it.
 ## Budgets

@@ -23,9 +23,9 @@ beforeEach(function (): void {
     Functions\when('update_option')->alias(function (string $name, mixed $value): void {
         $this->siteOptions[$name] = $value;
     });
-    Functions\when('get_user_meta')->alias(fn (int $id): string => in_array($id, $this->agents, true) ? '1' : '');
-    Functions\when('update_user_meta')->alias(function (int $id): void {
-        $this->agents[] = $id;
+    Functions\when('get_user_meta')->alias(fn (int $id): string => $this->agents[$id] ?? '');
+    Functions\when('update_user_meta')->alias(function (int $id, string $key, string $agent): void {
+        $this->agents[$id] = $agent;
     });
     Functions\when('get_role')->justReturn(null);
     Functions\expect('add_role')->zeroOrMoreTimes();
@@ -42,48 +42,68 @@ afterEach(function (): void {
     Monkey\tearDown();
 });
 
-it('creates the agent user once, unable to receive mail', function (): void {
+it('creates the user of an agent once, unable to receive mail', function (): void {
     $account = new AgentAccount;
 
-    expect($account->id())->toBe(40)
-        ->and($account->id())->toBe(40)
+    expect($account->id('writer'))->toBe(40)
+        ->and($account->id('writer'))->toBe(40)
         ->and($this->created)->toHaveCount(1)
-        ->and($this->created[0])->toMatchArray(['user_login' => 'adi-agent', 'user_email' => 'adi-agent@adi.invalid', 'role' => 'adi_agent'])
+        ->and($this->created[0])->toMatchArray(['user_login' => 'adi-writer', 'user_email' => 'adi-writer@adi.invalid', 'role' => 'adi_agent'])
         ->and(strlen($this->created[0]['user_pass']))->toBe(64);
 });
 
 it('never adopts an account that only has the name', function (): void {
-    $this->taken = ['adi-agent'];
+    $this->taken = ['adi-writer'];
 
-    (new AgentAccount)->id();
+    (new AgentAccount)->id('writer');
 
-    expect($this->created[0]['user_login'])->toBe('adi-agent-xxxxxx');
+    expect($this->created[0]['user_login'])->toBe('adi-writer-xxxxxx');
 });
 
 it('does not trust a stored id that is not marked as an agent', function (): void {
-    $this->siteOptions['pollora_adi_agent_user'] = 1;
+    $this->siteOptions['pollora_adi_agent_user_writer'] = 1;
 
-    expect((new AgentAccount)->id())->toBe(40);
+    expect((new AgentAccount)->id('writer'))->toBe(40);
+});
+
+it('gives each agent its own user, never the one of another', function (): void {
+    $next = 40;
+    $this->insert = function () use (&$next): int {
+        return $next++;
+    };
+    $account = new AgentAccount;
+    $writer = $account->id('writer');
+    // A stored id that belongs to another agent is not taken over.
+    $this->siteOptions['pollora_adi_agent_user_editor'] = $writer;
+
+    expect($account->id('editor'))->not->toBe($writer)
+        ->and($this->agents)->toBe([40 => 'writer', 41 => 'editor']);
+});
+
+it('keeps the login within what WordPress accepts', function (): void {
+    (new AgentAccount)->id(str_repeat('a', 80));
+
+    expect(strlen($this->created[0]['user_login']))->toBe(50);
 });
 
 it('takes the user a concurrent first run just made, or says why there is none', function (): void {
     $this->insert = function (): WP_Error {
-        $this->siteOptions['pollora_adi_agent_user'] = 41;
-        $this->agents[] = 41;
+        $this->siteOptions['pollora_adi_agent_user_writer'] = 41;
+        $this->agents[41] = 'writer';
 
         return new WP_Error('existing_user_login', 'Taken.');
     };
 
-    expect((new AgentAccount)->id())->toBe(41);
+    expect((new AgentAccount)->id('writer'))->toBe(41);
 
     $this->siteOptions = [];
     $this->insert = static fn (): WP_Error => new WP_Error('x', 'Read only.');
 
-    expect(fn () => (new AgentAccount)->id())->toThrow(AgentAccountException::class, 'Read only.');
+    expect(fn () => (new AgentAccount)->id('writer'))->toThrow(AgentAccountException::class, 'Read only.');
 });
 
 it('closes sign-in, password reset and application passwords to the agent user only', function (): void {
-    $this->agents = [40];
+    $this->agents = [40 => 'writer'];
     $hooks = [];
 
     foreach (['wp_authenticate_user', 'allow_password_reset', 'wp_is_application_passwords_available_for_user'] as $hook) {
