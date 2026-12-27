@@ -15,5 +15,8 @@ permissions: {}
 jobs:
   harness:
     uses: Pollora/harness/.github/workflows/php-package.yml@v0.1.56
+    with:
+      # Runs tests/Integration against a real WordPress and MySQL: the concurrency of the budget ledger needs both.
+      wordpress-integration: tests/Integration
     permissions:
       contents: read

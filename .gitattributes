@@ -12,3 +12,4 @@
 /pint.json export-ignore
 /tests export-ignore
 /phpunit.xml.dist export-ignore
+/phpunit.integration.xml export-ignore

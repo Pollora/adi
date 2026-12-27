@@ -1,0 +1,355 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Infrastructure\WordPress;
+
+use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
+use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Budget\Reservation;
+use Pollora\Adi\Domain\Exception\BudgetExceededException;
+use Pollora\Adi\Domain\Exception\BudgetLedgerException;
+use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Domain\Port\BudgetLedger;
+use Pollora\Adi\Domain\Run\Run;
+use Throwable;
+use wpdb;
+
+/**
+ * The budget ledger in the database of the site.
+ *
+ * A run draws from up to three envelopes: itself, its agent for the month, and
+ * the site for the month. An amount is set aside on all of them or on none,
+ * each by a single conditional update, so two runs cannot both take the last
+ * of an envelope. A reservation never settled, because the process died, is
+ * given back once it expires.
+ *
+ * Do not call it inside a transaction of your own: MySQL would commit it.
+ */
+final class WpdbBudgetLedger implements BudgetLedger
+{
+    /** A transaction chosen as the victim of a deadlock is run again. */
+    private const int ATTEMPTS = 3;
+
+    /** Expired reservations read at a time. */
+    private const int BATCH = 100;
+
+    /** What MySQL and MariaDB say when a transaction is worth running again. */
+    private const string TRANSIENT = '/Deadlock|Lock wait timeout/';
+
+    /** @var Closure(): DateTimeImmutable */
+    private readonly Closure $now;
+
+    private readonly LedgerSchema $schema;
+
+    /**
+     * @param  Money|null  $siteMonthly  What all agents together may spend in a month; no cap when null.
+     * @param  int  $lifetime  Seconds after which an unsettled reservation is given back. Longer than any model call.
+     * @param  (Closure(): DateTimeImmutable)|null  $now  The clock, in the timezone months are counted in; the site's by default.
+     */
+    public function __construct(
+        private readonly wpdb $database,
+        private readonly ?Money $siteMonthly = null,
+        private readonly int $lifetime = 3600,
+        ?Closure $now = null,
+    ) {
+        $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable('now', wp_timezone());
+        $this->schema = new LedgerSchema($database);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws BudgetLedgerException
+     */
+    public function reserve(Run $run, AgentBudget $budget, Money $amount): Reservation
+    {
+        $month = ($this->now)()->format('Y-m');
+        $caps = [
+            "agent:{$run->agentId}:{$month}" => $budget->perMonth,
+            "run:{$run->id}" => $budget->perRun,
+            "site:{$month}" => $this->siteMonthly,
+        ];
+
+        // Outside the transaction: inside it, two runs creating the same row would deadlock.
+        foreach (array_keys($caps) as $envelope) {
+            $this->write('INSERT IGNORE INTO %i (envelope) VALUES (%s)', $this->schema->budgets(), $envelope);
+        }
+
+        $reservation = new Reservation(wp_generate_uuid4(), $run->id, $amount);
+        $left = $this->setAside($reservation, $caps);
+
+        if ($left instanceof Money) {
+            // What is missing may be held by reservations nobody will ever settle.
+            $this->releaseExpired();
+            $left = $this->setAside($reservation, $caps);
+        }
+
+        if ($left instanceof Money) {
+            throw BudgetExceededException::for($run->id, $amount, $left);
+        }
+
+        return $reservation;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * A reservation is for one call: it is debited once, and a second debit changes nothing.
+     * A reservation the ledger does not hold is an error: the money was spent and cannot be booked.
+     *
+     * @throws BudgetLedgerException
+     */
+    public function debit(Reservation $reservation, Money $cost): void
+    {
+        $this->transaction(function () use ($reservation, $cost): void {
+            $row = $this->locked($reservation->id);
+
+            if ($row === null) {
+                throw BudgetLedgerException::unknownReservation($reservation->id);
+            }
+
+            if ($row['debited'] !== null) {
+                return;
+            }
+
+            // Already given back when the call outlived the reservation: the money is spent all the same.
+            $held = (int) $row['released'] === 1 ? 0 : min($cost->micros, (int) $row['amount']);
+
+            foreach ($this->envelopes($row) as $envelope) {
+                $this->write(
+                    'UPDATE %i SET spent = spent + %d, reserved = reserved - LEAST(reserved, %d), revision = revision + 1 WHERE envelope = %s',
+                    $this->schema->budgets(),
+                    $cost->micros,
+                    $held,
+                    $envelope,
+                );
+            }
+
+            $this->write('UPDATE %i SET debited = %d WHERE id = %s', $this->schema->ledger(), $cost->micros, $reservation->id);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws BudgetLedgerException
+     */
+    public function release(Reservation $reservation): void
+    {
+        $this->giveBack($reservation->id);
+    }
+
+    /**
+     * Give back the reservations older than their lifetime.
+     *
+     * @return int How many were given back.
+     *
+     * @throws BudgetLedgerException
+     */
+    public function releaseExpired(): int
+    {
+        $released = 0;
+
+        do {
+            $ids = $this->database->get_col($this->database->prepare(
+                'SELECT id FROM %i WHERE released = 0 AND expires_at <= %s LIMIT %d',
+                $this->schema->ledger(),
+                $this->utc(),
+                self::BATCH,
+            ));
+            $this->checkRead();
+
+            foreach ($ids as $id) {
+                $this->giveBack((string) $id);
+            }
+
+            $released += count($ids);
+        } while (count($ids) === self::BATCH);
+
+        return $released;
+    }
+
+    /**
+     * Release what a reservation still holds. Releasing twice has no effect.
+     *
+     * @throws BudgetLedgerException
+     */
+    private function giveBack(string $id): void
+    {
+        $this->transaction(function () use ($id): void {
+            $row = $this->locked($id);
+
+            if ($row === null || (int) $row['released'] === 1) {
+                return;
+            }
+
+            $rest = max(0, (int) $row['amount'] - (int) $row['debited']);
+
+            foreach ($this->envelopes($row) as $envelope) {
+                $this->write(
+                    'UPDATE %i SET reserved = reserved - LEAST(reserved, %d), revision = revision + 1 WHERE envelope = %s',
+                    $this->schema->budgets(),
+                    $rest,
+                    $envelope,
+                );
+            }
+
+            $this->write('UPDATE %i SET released = 1 WHERE id = %s', $this->schema->ledger(), $id);
+        });
+    }
+
+    /**
+     * Take the amount from every envelope, or from none.
+     *
+     * @param  array<string, Money|null>  $caps  Cap of each envelope, in the order they are locked.
+     * @return Money|null What is left in the envelope that refused, or null once reserved.
+     *
+     * @throws BudgetLedgerException
+     */
+    private function setAside(Reservation $reservation, array $caps): ?Money
+    {
+        ksort($caps);
+
+        return $this->transaction(function () use ($reservation, $caps): ?Money {
+            $micros = $reservation->amount->micros;
+
+            foreach ($caps as $envelope => $cap) {
+                // The revision makes the row change even for an amount of zero, so that no row changed means no room.
+                $taken = $cap instanceof Money
+                    ? $this->write(
+                        'UPDATE %i SET reserved = reserved + %d, revision = revision + 1 WHERE envelope = %s AND spent + reserved + %d <= %d',
+                        $this->schema->budgets(),
+                        $micros,
+                        $envelope,
+                        $micros,
+                        $cap->micros,
+                    )
+                    : $this->write('UPDATE %i SET reserved = reserved + %d, revision = revision + 1 WHERE envelope = %s', $this->schema->budgets(), $micros, $envelope);
+
+                if ($taken === 0 && $cap instanceof Money) {
+                    $used = (int) $this->database->get_var($this->database->prepare('SELECT spent + reserved FROM %i WHERE envelope = %s', $this->schema->budgets(), $envelope));
+                    $this->checkRead();
+
+                    return Money::micros(max(0, $cap->micros - $used));
+                }
+            }
+
+            $this->write(
+                'INSERT INTO %i (id, run_id, envelopes, amount, expires_at) VALUES (%s, %s, %s, %d, %s)',
+                $this->schema->ledger(),
+                $reservation->id,
+                $reservation->runId,
+                (string) wp_json_encode(array_keys($caps)),
+                $micros,
+                $this->utc($this->lifetime),
+            );
+
+            return null;
+        }, keep: static fn (?Money $left): bool => ! $left instanceof Money);
+    }
+
+    /**
+     * Run statements together. They are rolled back on failure, or when `keep` says so.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @param  (Closure(T): bool)|null  $keep
+     * @return T
+     *
+     * @throws BudgetLedgerException
+     */
+    private function transaction(Closure $work, ?Closure $keep = null): mixed
+    {
+        for ($attempt = 1; ; $attempt++) {
+            $this->write('START TRANSACTION');
+
+            try {
+                $result = $work();
+                $this->write(! $keep instanceof Closure || $keep($result) ? 'COMMIT' : 'ROLLBACK');
+
+                return $result;
+            } catch (Throwable $exception) {
+                $this->database->query('ROLLBACK');
+
+                if ($attempt === self::ATTEMPTS || ! $this->isTransient($exception)) {
+                    throw $exception;
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether the database refused for a reason that passes.
+     */
+    private function isTransient(Throwable $exception): bool
+    {
+        return preg_match(self::TRANSIENT, $exception->getMessage()) === 1;
+    }
+
+    /**
+     * A read that failed looks like a read that found nothing: tell them apart.
+     *
+     * @throws BudgetLedgerException
+     */
+    private function checkRead(): void
+    {
+        if ($this->database->last_error !== '') {
+            throw BudgetLedgerException::readFailed($this->database->last_error);
+        }
+    }
+
+    /**
+     * Run one statement.
+     *
+     * @param  literal-string  $statement  Written here, never built: its values go through prepare().
+     * @return int Rows changed.
+     *
+     * @throws BudgetLedgerException
+     */
+    private function write(string $statement, string|int ...$values): int
+    {
+        $result = $this->database->query($values === [] ? $statement : (string) $this->database->prepare($statement, ...$values));
+
+        if ($result === false) {
+            throw BudgetLedgerException::writeFailed($this->database->last_error);
+        }
+
+        return (int) $result;
+    }
+
+    /**
+     * A reservation, locked until the transaction ends.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function locked(string $id): ?array
+    {
+        $row = $this->database->get_row($this->database->prepare('SELECT * FROM %i WHERE id = %s FOR UPDATE', $this->schema->ledger(), $id), ARRAY_A);
+        $this->checkRead();
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * The envelopes of a reservation, in the order they were locked when it was made.
+     *
+     * @param  array<string, mixed>  $row
+     * @return list<string>
+     */
+    private function envelopes(array $row): array
+    {
+        return array_values(array_map(strval(...), (array) json_decode((string) $row['envelopes'], true)));
+    }
+
+    /**
+     * Now, or some seconds from now, as stored.
+     */
+    private function utc(int $later = 0): string
+    {
+        return ($this->now)()->setTimezone(new DateTimeZone('UTC'))->modify("+{$later} seconds")->format('Y-m-d H:i:s');
+    }
+}

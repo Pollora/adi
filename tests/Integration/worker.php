@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * A second PHP process on the same database, for what one connection cannot show.
+ *
+ *     php worker.php race <agent> <start at>   reserves 0.01 two hundred times against a monthly cap of 10
+ *     php worker.php hold <reservation> <file> locks a reservation, says so by creating the file, waits
+ */
+
+use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Exception\BudgetExceededException;
+use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
+use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
+
+require __DIR__.'/bootstrap.php';
+require __DIR__.'/run.php';
+
+global $wpdb;
+
+[, $mode, $subject, $argument] = $argv;
+$ledger = new WpdbBudgetLedger($wpdb);
+
+if ($mode === 'hold') {
+    $wpdb->query('START TRANSACTION');
+    $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE id = %s FOR UPDATE', (new LedgerSchema($wpdb))->ledger(), $subject));
+    touch($argument);
+    sleep(8);
+    $wpdb->query('ROLLBACK');
+    exit(0);
+}
+
+$taken = 0;
+$errors = [];
+
+// Every process starts at the same instant.
+time_sleep_until((float) $argument);
+
+for ($i = 0; $i < 200; $i++) {
+    try {
+        $reservation = $ledger->reserve(integrationRun($subject), new AgentBudget(perMonth: Money::of(10)), Money::of(0.01));
+        $taken++;
+
+        if ($i % 2 === 0) {
+            $ledger->debit($reservation, Money::of(0.01));
+            $ledger->release($reservation);
+        }
+    } catch (BudgetExceededException) {
+        // Expected once the envelope is full.
+    } catch (Throwable $error) {
+        $errors[] = $error->getMessage();
+    }
+}
+
+echo json_encode(['taken' => $taken, 'errors' => $errors]);
