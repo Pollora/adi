@@ -37,7 +37,7 @@ final class WpdbBudgetLedger implements BudgetLedger
     private const int BATCH = 100;
 
     /** What MySQL and MariaDB say when a transaction is worth running again. */
-    private const array TRANSIENT = ['Deadlock', 'Lock wait timeout'];
+    private const string TRANSIENT = '/Deadlock|Lock wait timeout/';
 
     /** @var Closure(): DateTimeImmutable */
     private readonly Closure $now;
@@ -287,7 +287,7 @@ final class WpdbBudgetLedger implements BudgetLedger
      */
     private function isTransient(Throwable $exception): bool
     {
-        return array_any(self::TRANSIENT, static fn (string $reason): bool => str_contains($exception->getMessage(), $reason));
+        return preg_match(self::TRANSIENT, $exception->getMessage()) === 1;
     }
 
     /**
