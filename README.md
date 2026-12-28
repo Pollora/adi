@@ -84,6 +84,10 @@ Prices are per million tokens, in the currency of the budgets. A model with no p
 
 The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress composer test:integration`.
 
+## Calling a model
+
+`AiClientModelGateway` sends a request through the AI Client of WordPress. It asks exactly the model the request names, never a substitute, declares the abilities as tools without letting the client run them, and says whether a failed call is worth trying again. The client reports no cached tokens, so a cost computed from it can exceed what the provider bills when its cache is used.
+
 ## Packages
 
 | Package | Role |

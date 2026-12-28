@@ -30,7 +30,8 @@
         "pestphp/pest": "^3.8",
         "phpstan/phpstan": "^2.1",
         "pollora/harness": "^0.1.53",
-        "szepeviktor/phpstan-wordpress": "^2.0"
+        "szepeviktor/phpstan-wordpress": "^2.0",
+        "wordpress/php-ai-client": "^1.5"
     },
     "autoload": {
         "psr-4": {
