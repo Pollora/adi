@@ -48,6 +48,15 @@ interface RunStore
     public function take(Run $running, int $limit): ?Run;
 
     /**
+     * The runs not started or waiting for an approval, oldest first: those that can be
+     * cancelled before anything more happens.
+     *
+     * @param  string|null  $agentId  One agent, or null for all of them.
+     * @return list<string>
+     */
+    public function waiting(?string $agentId, int $limit): array;
+
+    /**
      * The runs in a status that nothing has changed since a moment, longest idle first.
      * Ids only, so that one run that cannot be read does not hide the others.
      *

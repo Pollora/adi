@@ -19,6 +19,7 @@ use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WordPressDispatcher;
 use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
@@ -68,6 +69,7 @@ beforeEach(function (): void {
             new AbilityToolGateway($agents),
             new WpdbBudgetLedger($wpdb),
             new ConfiguredPricingSource([]),
+            new WpdbKillSwitch($wpdb),
         ),
         static fn (): SweepRuns => new SweepRuns($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WordPressDispatcher),
     );

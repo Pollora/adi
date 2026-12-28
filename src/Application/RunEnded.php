@@ -34,6 +34,11 @@ final class RunEnded extends RuntimeException
         return new self(RunStatus::TimedOut, 'The run reached its limit of time.');
     }
 
+    public static function stopped(): self
+    {
+        return new self(RunStatus::Cancelled, 'Stopped by the kill switch.');
+    }
+
     /**
      * Someone else decided: the status they gave stays.
      */

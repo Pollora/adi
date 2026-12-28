@@ -171,6 +171,30 @@ final class WpdbRunStore implements RunStore
      *
      * @throws RunStoreException
      */
+    public function waiting(?string $agentId, int $limit): array
+    {
+        $ids = $this->database->get_col($this->database->prepare(
+            "SELECT id FROM %i WHERE status IN (%s, %s) AND (%s = '' OR agent_id = %s) ORDER BY changed_at, id LIMIT %d",
+            $this->schema->runs(),
+            RunStatus::Queued->value,
+            RunStatus::AwaitingApproval->value,
+            (string) $agentId,
+            (string) $agentId,
+            $limit,
+        ));
+
+        if ($this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return array_values(array_map(strval(...), $ids));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
     public function idle(RunStatus $status, DateTimeImmutable $since, int $limit): array
     {
         $ids = $this->database->get_col($this->database->prepare(

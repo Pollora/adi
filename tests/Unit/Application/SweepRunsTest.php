@@ -22,7 +22,7 @@ beforeEach(function (): void {
     $this->agents = new AgentRegistry;
     $this->agents->add((new AgentBuilder('writer'))->instructions('Write.')->limits(maxSeconds: 900));
 
-    $this->queued = fn (string $occurrence = ''): Run => (new StartRun($this->agents, $this->doubles, $this->doubles, fn () => $this->clock))
+    $this->queued = fn (string $occurrence = ''): Run => (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
         ->start('writer', Trigger::manual(), occurrence: $occurrence);
     $this->running = fn (string $occurrence = ''): Run => $this->doubles->update(($this->queued)($occurrence)->become(RunStatus::Running, $this->clock));
     $this->tool = fn (Run $run, RunEventType $type, int $index, string $ability) => $this->doubles->record(
@@ -132,7 +132,7 @@ it('reaches the lost run of another agent behind a backlog that finds no room', 
     }
 
     $this->clock = $this->clock->modify('+1 second');
-    $other = (new StartRun($this->agents, $this->doubles, $this->doubles, fn () => $this->clock))->start('other', Trigger::manual());
+    $other = (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))->start('other', Trigger::manual());
     $this->doubles->dispatched = [];
 
     // The full agent takes the whole batch of the first pass.

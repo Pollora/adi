@@ -36,13 +36,13 @@ beforeEach(function (): void {
         $this->agents->add($builder);
     };
 
-    $this->start = fn (array $inputs = [], string $occurrence = ''): ?Run => (new StartRun($this->agents, $this->doubles, $this->doubles, fn () => $this->clock))
+    $this->start = fn (array $inputs = [], string $occurrence = ''): ?Run => (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
         ->start('writer', Trigger::manual(), $inputs, occurrence: $occurrence);
 
     $this->execute = function (?string $id = null): Run {
         $id ??= ($this->start)()->id;
         (new ExecuteRun(
-            $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
+            $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
             now: fn () => $this->clock,
             wait: function (int $seconds): void {
                 $this->waited[] = $seconds;
