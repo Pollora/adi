@@ -26,7 +26,10 @@ final class ActionSchedulerDispatcher implements Dispatcher
      */
     public static function available(): bool
     {
-        return class_exists(ActionScheduler::class) && ActionScheduler::is_initialized();
+        // An old copy, brought by some plugin, may lack the newer function.
+        return class_exists(ActionScheduler::class)
+            && function_exists('as_has_scheduled_action')
+            && ActionScheduler::is_initialized();
     }
 
     /**

@@ -85,8 +85,7 @@ final readonly class SweepRuns
      */
     private function abandon(Run $run): void
     {
-        // An agent removed since still has its runs closed, on the default limits.
-        $limits = $this->agents->has($run->agentId) ? $this->agents->get($run->agentId)->policy->limits : new RunLimits;
+        $limits = $this->limits($run->agentId);
         $now = ($this->now)();
 
         if ($run->changedAt > $now->modify('-'.($limits->maxSeconds + self::GRACE).' seconds')) {
@@ -103,6 +102,19 @@ final readonly class SweepRuns
         // Refused when the worker wrote in the meantime: it is alive.
         if ($this->runs->update($run->become(RunStatus::Failed, $now, $reason)) instanceof Run) {
             $this->journal->record(new RunEvent($run->id, RunEventType::StatusChanged, $now, ['status' => RunStatus::Failed->value, 'reason' => $reason]));
+        }
+    }
+
+    /**
+     * The limits of an agent. One removed since, or whose definition no longer
+     * builds, still has its runs closed, on the default limits.
+     */
+    private function limits(string $agentId): RunLimits
+    {
+        try {
+            return $this->agents->get($agentId)->policy->limits;
+        } catch (Throwable) {
+            return new RunLimits;
         }
     }
 

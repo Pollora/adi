@@ -53,6 +53,8 @@ beforeEach(function (): void {
 
     (new RunSchema($wpdb))->install();
     (new LedgerSchema($wpdb))->install();
+    // The sweep reads the oldest runs first: those other tests left must not crowd these out.
+    $wpdb->query($wpdb->prepare('TRUNCATE TABLE %i', (new RunSchema($wpdb))->runs()));
 
     $agents = new AgentRegistry;
     $this->scheduler = new RunScheduler(
@@ -121,6 +123,25 @@ it('sweeps what was left behind when its event fires', function (): void {
     expect(statusOf($abandoned))->toBe(RunStatus::Failed)
         ->and(wp_next_scheduled(RunScheduler::EXECUTE_HOOK, [$lost->id]))->not->toBeFalse()
         ->and(statusOf($lost))->toBe(RunStatus::Queued);
+});
+
+it('does not let a run it cannot read stop the sweep, or WP-Cron', function (): void {
+    global $wpdb;
+
+    $hourAgo = new DateTimeImmutable('-1 hour');
+    $broken = orphanRun($hourAgo);
+    $wpdb->update((new RunSchema($wpdb))->runs(), ['inputs' => '{'], ['id' => $broken->id]);
+    $abandoned = orphanRun($hourAgo);
+    (new WpdbRunStore($wpdb))->update($abandoned->become(RunStatus::Running, $hourAgo));
+    $log = (string) ini_set('error_log', '/dev/null');
+
+    try {
+        do_action(RunScheduler::SWEEP_HOOK);
+    } finally {
+        ini_set('error_log', $log);
+    }
+
+    expect(statusOf($abandoned))->toBe(RunStatus::Failed);
 });
 
 it('prefers Action Scheduler once it is ready, and carries the run through it', function (): void {

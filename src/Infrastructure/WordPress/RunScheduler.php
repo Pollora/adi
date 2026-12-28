@@ -7,6 +7,7 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 use Closure;
 use Pollora\Adi\Application\ExecuteRun;
 use Pollora\Adi\Application\SweepRuns;
+use Throwable;
 
 /**
  * Listens for the runs a dispatcher sent, and sweeps every five minutes.
@@ -102,6 +103,12 @@ final readonly class RunScheduler
      */
     private function sweep(): void
     {
-        ($this->sweep)()->sweep();
+        try {
+            ($this->sweep)()->sweep();
+        } catch (Throwable $error) {
+            // WP-Cron catches nothing: letting it out would stop the tasks of others, every five minutes.
+            // The message may hold a query or a key: only what and where are logged.
+            error_log(sprintf('adi: the sweep met %s at %s:%d', $error::class, $error->getFile(), $error->getLine()));
+        }
     }
 }

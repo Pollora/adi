@@ -95,6 +95,16 @@ it('closes the runs of an agent removed since on the default limits', function (
     expect($this->doubles->runs[$run->id]->status)->toBe(RunStatus::Failed);
 });
 
+it('closes the runs of an agent whose definition no longer builds', function (): void {
+    $run = ($this->running)();
+    $this->agents = new AgentRegistry;
+    $this->agents->add(new AgentBuilder('writer'));
+
+    ($this->sweep)(600);
+
+    expect($this->doubles->runs[$run->id]->status)->toBe(RunStatus::Failed);
+});
+
 it('leaves a run waiting for approval alone', function (): void {
     $run = $this->doubles->update(($this->running)()->become(RunStatus::AwaitingApproval, $this->clock));
 
