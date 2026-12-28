@@ -99,7 +99,19 @@ final readonly class ExecuteRun
             return;
         }
 
-        $run = $this->runs->update($queued->become(RunStatus::Running, ($this->now)()));
+        $running = $queued->become(RunStatus::Running, ($this->now)());
+
+        try {
+            $limit = $this->agents->get($queued->agentId)->policy->limits->maxConcurrentRuns;
+        } catch (Throwable) {
+            // An agent removed or broken since: the run is taken, so that the loop can fail it and say why.
+            $run = $this->runs->update($running);
+            $limit = null;
+        }
+
+        if ($limit !== null) {
+            $run = $this->runs->take($running, $limit);
+        }
 
         if (! $run instanceof Run) {
             return;

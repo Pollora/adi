@@ -36,6 +36,18 @@ interface RunStore
     public function update(Run $run): ?Run;
 
     /**
+     * Move a queued run to running, unless its agent already has $limit runs running.
+     *
+     * Counting and moving are one operation per agent: two processes that take a run of the
+     * same agent at once never both see room for the last place. A run that is refused stays
+     * queued, and the sweep sends it again.
+     *
+     * @param  Run  $running  A queued run as it was read, already become running.
+     * @return Run|null The run to carry on with, or null when it was changed, or the agent is full.
+     */
+    public function take(Run $running, int $limit): ?Run;
+
+    /**
      * The runs in a status that nothing has changed since a moment, longest idle first.
      * Ids only, so that one run that cannot be read does not hide the others.
      *

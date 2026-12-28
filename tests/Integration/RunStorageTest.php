@@ -48,10 +48,11 @@ function storedRun(string $agent, ?int $initiatedBy = null): Run
  *
  * @return list<bool> What each was answered.
  */
-function contend(int $processes, string $mode, string $subject): array
+function contend(int $processes, string $mode, string ...$subjects): array
 {
     $signal = sys_get_temp_dir().'/adi-go-'.wp_generate_uuid4();
-    $workers = array_map(fn (): array => worker($mode, $subject, $signal), range(1, $processes));
+    // One subject is shared by every process; several are dealt out, one each.
+    $workers = array_map(fn (int $i): array => worker($mode, $subjects[$i % count($subjects)], $signal), range(0, $processes - 1));
 
     foreach ($workers as [, $output]) {
         expect(fgets($output))->toBe("ready\n");
@@ -102,6 +103,20 @@ it('lets one process only take a queued run', function (): void {
 
     expect(array_filter(contend(8, 'claim', $run->id)))->toHaveCount(1)
         ->and($this->runs->find($run->id)?->status)->toBe(RunStatus::Running);
+});
+
+it('lets no more runs of an agent start at once than its limit', function (): void {
+    global $wpdb;
+
+    $ids = array_map(function (): string {
+        $run = storedRun($this->agent);
+        $this->runs->add($run);
+
+        return $run->id;
+    }, range(1, 8));
+
+    expect(array_filter(contend(8, 'take', ...$ids)))->toHaveCount(2)
+        ->and((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE agent_id = %s AND status = %s', (new RunSchema($wpdb))->runs(), $this->agent, RunStatus::Running->value)))->toBe(2);
 });
 
 it('refuses a writer who read an older version of the run', function (): void {

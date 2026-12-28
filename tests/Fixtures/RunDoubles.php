@@ -126,6 +126,13 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
         return $this->runs[$run->id] = $run->atRevision($run->revision + 1);
     }
 
+    public function take(Run $running, int $limit): ?Run
+    {
+        $busy = count(array_filter($this->runs, static fn (Run $run): bool => $run->agentId === $running->agentId && $run->status === RunStatus::Running));
+
+        return $busy >= $limit ? null : $this->update($running);
+    }
+
     public function record(RunEvent $event): void
     {
         $this->events[] = $event;
