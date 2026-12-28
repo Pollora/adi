@@ -45,9 +45,16 @@ beforeEach(function (): void {
 });
 
 it('never lets concurrent processes take more than the envelope holds', function (): void {
-    $start = (string) (time() + 3);
-    $workers = array_map(fn (): array => worker('race', $this->agent, $start), range(1, 8));
+    $signal = sys_get_temp_dir().'/adi-go-'.$this->agent;
+    $workers = array_map(fn (): array => worker('race', $this->agent, $signal), range(1, 8));
     $taken = 0;
+
+    // Released together once all are loaded: a slow start cannot weaken or break the race.
+    foreach ($workers as [, $output]) {
+        expect(fgets($output))->toBe("ready\n");
+    }
+
+    touch($signal);
 
     foreach ($workers as [$process, $output]) {
         $report = json_decode((string) stream_get_contents($output), true);
@@ -56,6 +63,8 @@ it('never lets concurrent processes take more than the envelope holds', function
         expect($report['errors'])->toBe([]);
         $taken += $report['taken'];
     }
+
+    unlink($signal);
 
     // 1600 attempts for 1000 places.
     expect($taken)->toBe(1000)->and(committed($this->agent))->toBe(10_000_000);
