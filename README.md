@@ -108,7 +108,7 @@ $run = (new StartRun($agents, $runs, $dispatcher))->start('seo-writer', Trigger:
 (new ExecuteRun($agents, $runs, $journal, $conversations, $router, $gateway, $tools, $ledger, $prices))->execute($run->id);
 ```
 
-`ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits; approving is not available yet. A dry run executes only the abilities that read. Agents declaring a structured output or another security mode are refused.
+`ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits; approving is not available yet. A dry run executes only the abilities that read. Agents declaring a structured output or another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
 
 ## Packages
 

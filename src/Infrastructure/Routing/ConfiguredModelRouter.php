@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Pollora\Adi\Infrastructure\Routing;
 
 use Pollora\Adi\Domain\Agent\DataSensitivity;
+use Pollora\Adi\Domain\Agent\ModelTier;
 use Pollora\Adi\Domain\Agent\TaskProfile;
+use Pollora\Adi\Domain\Exception\InvalidRoutingException;
 use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Port\ModelRouter;
 
@@ -21,8 +23,25 @@ final readonly class ConfiguredModelRouter implements ModelRouter
      * @param  array<string, list<string>>  $tiers  Models of each tier, as `provider/model`, in order of preference.
      * @param  array<string, list<string>>  $providers  Providers allowed for a sensitivity. A sensitivity
      *                                                  left out allows any, except personal data.
+     *
+     * @throws InvalidRoutingException
      */
-    public function __construct(private array $tiers, private array $providers = []) {}
+    public function __construct(private array $tiers, private array $providers = [])
+    {
+        foreach ($tiers as $tier => $models) {
+            ModelTier::tryFrom($tier) ?? throw InvalidRoutingException::unknownKey('tier', $tier);
+
+            foreach ($models as $name) {
+                if (preg_match('#^[^/]+/.+\z#', $name) !== 1) {
+                    throw InvalidRoutingException::malformedModel($name);
+                }
+            }
+        }
+
+        foreach (array_keys($providers) as $sensitivity) {
+            DataSensitivity::tryFrom($sensitivity) ?? throw InvalidRoutingException::unknownKey('sensitivity', $sensitivity);
+        }
+    }
 
     /**
      * {@inheritDoc}
@@ -34,9 +53,9 @@ final readonly class ConfiguredModelRouter implements ModelRouter
         $models = [];
 
         foreach ($this->tiers[$profile->tier->value] ?? [] as $name) {
-            [$provider, $model] = array_pad(explode('/', $name, 2), 2, '');
+            [$provider, $model] = explode('/', $name, 2);
 
-            if ($model !== '' && ($allowed === null || in_array($provider, $allowed, true))) {
+            if ($allowed === null || in_array($provider, $allowed, true)) {
                 $models[] = new ModelRef($provider, $model);
             }
         }

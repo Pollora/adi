@@ -10,6 +10,7 @@ use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
 use Pollora\Adi\Domain\Agent\SecurityMode;
 use Pollora\Adi\Domain\Budget\CostEstimator;
+use Pollora\Adi\Domain\Budget\Reservation;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
 use Pollora\Adi\Domain\Exception\ModelCallException;
 use Pollora\Adi\Domain\Model\Message;
@@ -110,8 +111,13 @@ final readonly class ExecuteRun
         } catch (RunEnded $end) {
             $this->end($runId, $end->status, $end->getMessage());
         } catch (Throwable $error) {
-            // Any message may hold a query or a key: the journal and the logs are where to look.
-            $this->end($runId, RunStatus::Failed, sprintf('The run stopped on an unexpected error (%s).', $error::class));
+            // Any message may hold a query or a key: the journal keeps what and where, never what it said.
+            $this->end(
+                $runId,
+                RunStatus::Failed,
+                sprintf('The run stopped on an unexpected error (%s).', $error::class),
+                ['thrown_at' => basename($error->getFile()).':'.$error->getLine()],
+            );
         }
     }
 
@@ -178,7 +184,7 @@ final readonly class ExecuteRun
                 throw RunEnded::failed('The run reached its limit of steps.');
             }
 
-            if ($this->awaitsApproval($run, $agent, $tools, $response->toolCalls)) {
+            if ($this->awaitsApproval($run, $agent, $tools, $response->toolCalls, count($messages) - 1)) {
                 return;
             }
 
@@ -209,6 +215,8 @@ final readonly class ExecuteRun
             }
 
             for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
+                // Read before each paid call: a cancellation stops the attempts left.
+                $this->running($run->id);
                 $request = new ModelRequest($model, $agent->instructions, $messages, $this->maxOutputTokens, min(self::CALL_TIMEOUT, $this->left($deadline)), $tools);
 
                 if ($this->estimator->inputTokens($request) > $agent->policy->limits->maxContextTokens) {
@@ -222,20 +230,20 @@ final readonly class ExecuteRun
                     throw RunEnded::overBudget($exceeded->getMessage());
                 }
 
+                $cost = null;
+                $booked = false;
+
                 try {
                     $response = $this->models->send($request);
                     $cost = $price->costOf($response->usage);
                     // Booked before anything else that can fail: the money is spent.
                     $this->ledger->debit($reservation, $cost);
+                    $booked = true;
                 } catch (ModelCallException $error) {
                     $failure = $error->getMessage();
+                    $booked = true;
                     // The provider may have billed an attempt that failed on our side: keep a trace of it.
-                    $this->record($run, RunEventType::ModelCalled, [
-                        'provider' => $model->provider,
-                        'model' => $model->model,
-                        'error' => $failure,
-                        'reserved' => $reservation->amount->micros,
-                    ]);
+                    $this->record($run, RunEventType::ModelCalled, $this->attempted($model, $reservation, $failure));
 
                     if (! $error->retryable) {
                         break;
@@ -246,8 +254,23 @@ final readonly class ExecuteRun
                     }
 
                     continue;
+                } catch (Throwable $error) {
+                    // An answer that could not be read or booked was still paid for.
+                    try {
+                        $this->record($run, RunEventType::ModelCalled, $this->attempted($model, $reservation, $error::class)
+                            + ($cost instanceof Money ? ['cost' => $cost->micros] : []));
+                    } catch (Throwable) {
+                        // The first error is the one to report.
+                    }
+
+                    // A cost that could not be booked stays set aside until the reservation expires.
+                    $booked = ! $cost instanceof Money;
+
+                    throw $error;
                 } finally {
-                    $this->ledger->release($reservation);
+                    if ($booked) {
+                        $this->release($reservation);
+                    }
                 }
 
                 $this->count($run, $response, $cost);
@@ -257,6 +280,27 @@ final readonly class ExecuteRun
         }
 
         throw RunEnded::failed($failure);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function attempted(ModelRef $model, Reservation $reservation, string $error): array
+    {
+        return ['provider' => $model->provider, 'model' => $model->model, 'error' => $error, 'reserved' => $reservation->amount->micros];
+    }
+
+    /**
+     * Give back what is left of a reservation. A failure must not hide how the call
+     * went: the ledger gives it back itself once it expires.
+     */
+    private function release(Reservation $reservation): void
+    {
+        try {
+            $this->ledger->release($reservation);
+        } catch (Throwable) {
+            // Expires by itself.
+        }
     }
 
     /**
@@ -283,26 +327,28 @@ final readonly class ExecuteRun
      *
      * @param  list<ToolDefinition>  $tools
      * @param  list<ToolCall>  $calls
+     * @param  int  $position  See act().
      */
-    private function awaitsApproval(Run $run, AgentDefinition $agent, array $tools, array $calls): bool
+    private function awaitsApproval(Run $run, AgentDefinition $agent, array $tools, array $calls, int $position): bool
     {
         // A dry run writes nothing, so there is nothing to approve.
         if ($agent->policy->dryRun) {
             return false;
         }
 
-        $guarded = array_values(array_filter($calls, function (ToolCall $call) use ($agent, $tools): bool {
+        $guarded = array_filter($calls, function (ToolCall $call) use ($agent, $tools): bool {
             $tool = $this->definition($tools, $call->ability);
 
-            return $tool instanceof ToolDefinition && $agent->policy->requiresApproval($tool);
-        }));
+            return $call->readable && $tool instanceof ToolDefinition && $agent->policy->requiresApproval($tool);
+        });
 
         if ($guarded === []) {
             return false;
         }
 
-        foreach ($guarded as $call) {
-            $this->record($run, RunEventType::ApprovalRequested, ['ability' => $call->ability, 'arguments' => $call->arguments]);
+        foreach ($guarded as $index => $call) {
+            // The place names the call for the decision to come: a provider id may be empty.
+            $this->record($run, RunEventType::ApprovalRequested, ['position' => $position, 'index' => $index, 'ability' => $call->ability, 'arguments' => $call->arguments]);
         }
 
         if ($this->runs->update($run->become(RunStatus::AwaitingApproval, ($this->now)())) instanceof Run) {
@@ -338,6 +384,7 @@ final readonly class ExecuteRun
             $this->record($run, RunEventType::ToolStarted, $where + ['arguments' => $call->arguments]);
 
             $result = match (true) {
+                ! $call->readable => ToolResult::failure($call, 'The arguments of this call could not be read.'),
                 ! $tool instanceof ToolDefinition => ToolResult::failure($call, 'This ability is not available to this agent.'),
                 $agent->policy->dryRun && $tool->effect !== ToolEffect::Reads => ToolResult::success($call, ['dry_run' => true, 'done' => false]),
                 default => $this->tools->execute($call, $run),
@@ -413,8 +460,10 @@ final readonly class ExecuteRun
 
     /**
      * Close a run that is still running. One already ended is left as it is.
+     *
+     * @param  array<string, mixed>  $details  Added to the journal only.
      */
-    private function end(string $runId, RunStatus $status, string $reason = ''): void
+    private function end(string $runId, RunStatus $status, string $reason = '', array $details = []): void
     {
         $run = $this->runs->find($runId);
 
@@ -425,7 +474,7 @@ final readonly class ExecuteRun
         $ended = $this->runs->update($run->become($status, ($this->now)(), $reason === '' ? null : $reason));
 
         if ($ended instanceof Run) {
-            $this->record($ended, RunEventType::StatusChanged, ['status' => $status->value] + ($reason === '' ? [] : ['reason' => $reason]));
+            $this->record($ended, RunEventType::StatusChanged, ['status' => $status->value] + ($reason === '' ? [] : ['reason' => $reason]) + $details);
         }
     }
 

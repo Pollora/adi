@@ -73,6 +73,8 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
 
     public ?Money $room = null;
 
+    public ?\Throwable $debitFails = null;
+
     /** @var Closure(ToolCall): void|null */
     public ?Closure $onExecute = null;
 
@@ -203,6 +205,10 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
 
     public function debit(Reservation $reservation, Money $cost): void
     {
+        if ($this->debitFails instanceof \Throwable) {
+            throw $this->debitFails;
+        }
+
         $this->spent = $this->spent->plus($cost);
     }
 

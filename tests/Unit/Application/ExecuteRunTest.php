@@ -9,6 +9,7 @@ use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Domain\Agent\SecurityMode;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\AgentNotFoundException;
+use Pollora\Adi\Domain\Exception\BudgetLedgerException;
 use Pollora\Adi\Domain\Exception\ModelCallException;
 use Pollora\Adi\Domain\Model\MessageRole;
 use Pollora\Adi\Domain\Model\ModelRef;
@@ -25,6 +26,7 @@ beforeEach(function (): void {
     $this->doubles = new RunDoubles;
     $this->clock = new DateTimeImmutable('2026-12-28 10:00:00 UTC');
     $this->waited = [];
+    $this->onWait = null;
     $this->agents = new AgentRegistry;
 
     $this->agent = function (?Closure $configure = null): void {
@@ -43,6 +45,7 @@ beforeEach(function (): void {
             now: fn () => $this->clock,
             wait: function (int $seconds): void {
                 $this->waited[] = $seconds;
+                ($this->onWait ?? static fn (): null => null)();
             },
         ))->execute($id);
 
@@ -257,4 +260,50 @@ it('runs a run once, however often it is dispatched', function (): void {
     ($this->execute)($id);
 
     expect($this->doubles->requests)->toHaveCount(1);
+});
+
+it('keeps the cost of a call the ledger could not book, and keeps it set aside', function (): void {
+    ($this->agent)();
+    $this->doubles->debitFails = BudgetLedgerException::writeFailed('Lock wait timeout');
+    $this->doubles->answers = [RunDoubles::says()];
+    $run = ($this->execute)();
+    $calls = array_values(array_filter($this->doubles->events, fn ($event): bool => $event->type === RunEventType::ModelCalled));
+
+    expect($run->status)->toBe(RunStatus::Failed)
+        ->and($run->reason)->toContain('BudgetLedgerException')
+        ->and($calls)->toHaveCount(1)
+        ->and($calls[0]->details['cost'])->toBe(30)
+        ->and($this->doubles->reservations)->toBe(['reservation-0' => false])
+        ->and($this->doubles->events[array_key_last($this->doubles->events)]->details['thrown_at'])->toContain('.php:');
+});
+
+it('traces and releases an attempt that ended on an unforeseen error', function (): void {
+    ($this->agent)();
+    $this->doubles->answers = [new LogicException('unreadable body')];
+    ($this->execute)();
+
+    expect($this->doubles->journalled(RunEventType::ModelCalled))->toBe(['first'])
+        ->and($this->doubles->reservations)->toBe(['reservation-0' => true]);
+});
+
+it('never runs a call whose arguments could not be read, nor asks to approve it', function (string $ability): void {
+    ($this->agent)();
+    $this->doubles->answers = [RunDoubles::says('', new ToolCall('1', $ability, ['unreadable_arguments' => '{'], readable: false)), RunDoubles::says()];
+    $run = ($this->execute)();
+
+    expect($run->status)->toBe(RunStatus::Completed)
+        ->and($this->doubles->executed)->toBe([])
+        ->and($this->doubles->requests[1]->messages[2]->toolResults[0]->error)->toContain('could not be read');
+})->with(['site/write', 'site/delete']);
+
+it('makes no further attempt once the run is cancelled', function (): void {
+    ($this->agent)();
+    $id = ($this->start)()->id;
+    $this->doubles->answers = [ModelCallException::temporary(new ModelRef('one', 'first'), 'overloaded')];
+    $this->onWait = function () use ($id): void {
+        $this->doubles->update($this->doubles->runs[$id]->become(RunStatus::Cancelled, $this->clock));
+    };
+
+    expect(($this->execute)($id)->status)->toBe(RunStatus::Cancelled)
+        ->and($this->doubles->requests)->toHaveCount(1);
 });
