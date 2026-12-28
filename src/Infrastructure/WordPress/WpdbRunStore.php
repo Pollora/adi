@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Infrastructure\WordPress;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Pollora\Adi\Domain\Agent\Trigger;
+use Pollora\Adi\Domain\Agent\TriggerType;
+use Pollora\Adi\Domain\Exception\RunStoreException;
+use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Domain\Port\RunStore;
+use Pollora\Adi\Domain\Run\IdempotencyKey;
+use Pollora\Adi\Domain\Run\Run;
+use Pollora\Adi\Domain\Run\RunStatus;
+use wpdb;
+
+/**
+ * Runs in the database of the site.
+ *
+ * The database decides between two processes: the idempotency key is unique,
+ * and a run is only changed by a writer who read its latest version.
+ */
+final class WpdbRunStore implements RunStore
+{
+    /** Characters of a reason kept: under the 65535 bytes of its column, whatever they are. */
+    private const int REASON_LENGTH = 2000;
+
+    private readonly RunSchema $schema;
+
+    /**
+     * @param  wpdb  $database  The database of the site.
+     */
+    public function __construct(private readonly wpdb $database)
+    {
+        $this->schema = new RunSchema($database);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function add(Run $run): bool
+    {
+        // A duplicate is an expected answer, not an error to print or log.
+        $shown = $this->database->suppress_errors(true);
+
+        // insert() keeps a null apart from user 0, whose rights would bound the run.
+        $inserted = $this->database->insert($this->schema->runs(), [
+            'id' => $run->id,
+            'agent_id' => $run->agentId,
+            'trigger_type' => $run->trigger->type->value,
+            'trigger_name' => $run->trigger->name,
+            'idempotency_key' => $run->key->value,
+            'inputs' => Json::encode($run->inputs),
+            'initiated_by' => $run->initiatedBy,
+            'status' => $run->status->value,
+            'cost' => $run->cost->micros,
+            'steps' => $run->steps,
+            'queued_at' => $this->utc($run->queuedAt),
+            'changed_at' => $this->utc($run->changedAt),
+            'reason' => $run->reason === null ? null : $this->text($run->reason),
+        ]);
+
+        $error = $this->database->last_error;
+        $this->database->suppress_errors($shown);
+
+        if ($inserted !== false) {
+            return true;
+        }
+
+        // The insert failed: a duplicate only if the key is really held.
+        $holder = $this->database->get_var($this->database->prepare(
+            'SELECT id FROM %i WHERE idempotency_key = %s',
+            $this->schema->runs(),
+            $run->key->value,
+        ));
+
+        if ($holder !== null) {
+            return false;
+        }
+
+        throw RunStoreException::writeFailed($error);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function find(string $id): ?Run
+    {
+        $row = $this->database->get_row($this->database->prepare('SELECT * FROM %i WHERE id = %s', $this->schema->runs(), $id), ARRAY_A);
+
+        if ($this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return is_array($row) ? $this->run($row) : null;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function update(Run $run): ?Run
+    {
+        $changed = $this->database->query((string) $this->database->prepare(
+            "UPDATE %i SET status = %s, cost = %d, steps = %d, changed_at = %s, reason = NULLIF(%s, ''), revision = revision + 1 WHERE id = %s AND revision = %d",
+            $this->schema->runs(),
+            $run->status->value,
+            $run->cost->micros,
+            $run->steps,
+            $this->utc($run->changedAt),
+            $this->text((string) $run->reason),
+            $run->id,
+            $run->revision,
+        ));
+
+        if ($changed === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
+
+        return $changed === 1 ? $run->atRevision($run->revision + 1) : null;
+    }
+
+    /**
+     * A run as its row describes it.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function run(array $row): Run
+    {
+        $name = (string) $row['trigger_name'];
+        $trigger = match (TriggerType::from((string) $row['trigger_type'])) {
+            TriggerType::Action => Trigger::action($name),
+            TriggerType::Schedule => Trigger::schedule($name),
+            TriggerType::Command => Trigger::command($name),
+            TriggerType::Manual => Trigger::manual(),
+            TriggerType::Mission => Trigger::mission($name),
+        };
+        $utc = new DateTimeZone('UTC');
+
+        return Run::restore(
+            (string) $row['id'],
+            (string) $row['agent_id'],
+            $trigger,
+            IdempotencyKey::fromString((string) $row['idempotency_key']),
+            Json::decode((string) $row['inputs']),
+            $row['initiated_by'] === null ? null : (int) $row['initiated_by'],
+            RunStatus::from((string) $row['status']),
+            Money::micros((int) $row['cost']),
+            (int) $row['steps'],
+            new DateTimeImmutable((string) $row['queued_at'], $utc),
+            new DateTimeImmutable((string) $row['changed_at'], $utc),
+            $row['reason'] === null ? null : (string) $row['reason'],
+            (int) $row['revision'],
+        );
+    }
+
+    /**
+     * A reason often quotes an error, which may hold bytes the database refuses:
+     * the run must still end. Cut so that it fits its column.
+     */
+    private function text(string $value): string
+    {
+        [$clean] = Json::decode(Json::encode([$value]));
+
+        return mb_substr((string) $clean, 0, self::REASON_LENGTH);
+    }
+
+    /**
+     * A moment as stored.
+     */
+    private function utc(DateTimeImmutable $at): string
+    {
+        return $at->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    }
+}

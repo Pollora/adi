@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Infrastructure\WordPress;
+
+use Pollora\Adi\Domain\Exception\RunStoreException;
+use wpdb;
+
+/**
+ * The three tables of the runs: their state, their facts and their conversation.
+ */
+final class RunSchema
+{
+    private const string VERSION = '1';
+
+    private const string VERSION_OPTION = 'pollora_adi_runs_version';
+
+    /**
+     * @param  wpdb  $database  The database of the site.
+     */
+    public function __construct(private readonly wpdb $database) {}
+
+    /**
+     * Create or update the tables. Cheap once done: call it when your code boots or is activated.
+     *
+     * @throws RunStoreException
+     */
+    public function install(): void
+    {
+        if (get_option(self::VERSION_OPTION) === self::VERSION) {
+            return;
+        }
+
+        require_once ABSPATH.'wp-admin/includes/upgrade.php';
+
+        $collate = $this->database->get_charset_collate();
+
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                id char(36) NOT NULL,
+                agent_id varchar(191) NOT NULL,
+                trigger_type varchar(20) NOT NULL,
+                trigger_name varchar(191) NOT NULL,
+                idempotency_key char(64) NOT NULL,
+                inputs longtext NOT NULL,
+                initiated_by bigint(20) unsigned DEFAULT NULL,
+                status varchar(20) NOT NULL,
+                cost bigint(20) unsigned NOT NULL DEFAULT 0,
+                steps int(10) unsigned NOT NULL DEFAULT 0,
+                queued_at datetime NOT NULL,
+                changed_at datetime NOT NULL,
+                reason text DEFAULT NULL,
+                revision bigint(20) unsigned NOT NULL DEFAULT 0,
+                PRIMARY KEY  (id),
+                UNIQUE KEY idempotency_key (idempotency_key),
+                KEY status_changed (status, changed_at),
+                KEY agent_status (agent_id, status),
+                KEY queued_at (queued_at)
+            ) ENGINE=InnoDB %s;',
+            $this->runs(),
+            $collate,
+        ));
+
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                run_id char(36) NOT NULL,
+                type varchar(32) NOT NULL,
+                happened_at datetime NOT NULL,
+                details longtext NOT NULL,
+                PRIMARY KEY  (id),
+                KEY run_id (run_id),
+                KEY happened_at (happened_at)
+            ) ENGINE=InnoDB %s;',
+            $this->events(),
+            $collate,
+        ));
+
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                run_id char(36) NOT NULL,
+                seq int(10) unsigned NOT NULL,
+                message longtext NOT NULL,
+                PRIMARY KEY  (run_id, seq)
+            ) ENGINE=InnoDB %s;',
+            $this->messages(),
+            $collate,
+        ));
+
+        // dbDelta() reports nothing on failure: look for the tables before recording that they are there.
+        foreach ([$this->runs(), $this->events(), $this->messages()] as $table) {
+            if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
+                throw RunStoreException::missingTable($table);
+            }
+        }
+
+        update_option(self::VERSION_OPTION, self::VERSION);
+    }
+
+    /**
+     * Table of the runs, prefixed for this site.
+     */
+    public function runs(): string
+    {
+        return $this->database->prefix.'adi_runs';
+    }
+
+    /**
+     * Table of the journal, prefixed for this site.
+     */
+    public function events(): string
+    {
+        return $this->database->prefix.'adi_run_events';
+    }
+
+    /**
+     * Table of the conversations, prefixed for this site.
+     */
+    public function messages(): string
+    {
+        return $this->database->prefix.'adi_run_messages';
+    }
+}

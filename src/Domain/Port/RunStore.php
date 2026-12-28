@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Pollora\Adi\Domain\Port;
 
 use Pollora\Adi\Domain\Run\Run;
-use Pollora\Adi\Domain\Run\RunStatus;
 
 /**
  * Keeps runs.
@@ -27,9 +26,10 @@ interface RunStore
     public function find(string $id): ?Run;
 
     /**
-     * Store a changed run, only if its stored status is still the expected one.
+     * Store a changed run, only if nobody stored it since it was read. Otherwise
+     * a slower writer would put back the status or the cost it had read.
      *
-     * @return bool False when another process changed the run first.
+     * @return Run|null The run to carry on with, or null when another process changed it first.
      */
-    public function update(Run $run, RunStatus $expected): bool;
+    public function update(Run $run): ?Run;
 }
