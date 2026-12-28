@@ -59,6 +59,7 @@ final class AgentBuilder
     /** @var list<AdminField> */
     private array $adminEditable = [];
 
+    /** @var class-string|null */
     private ?string $output = null;
 
     /**

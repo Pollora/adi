@@ -20,6 +20,7 @@ use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEventType;
 use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Domain\Tool\ToolCall;
+use Pollora\Adi\Tests\Fixtures\Output\Link;
 use Pollora\Adi\Tests\Fixtures\RunDoubles;
 
 beforeEach(function (): void {
@@ -306,4 +307,23 @@ it('makes no further attempt once the run is cancelled', function (): void {
 
     expect(($this->execute)($id)->status)->toBe(RunStatus::Cancelled)
         ->and($this->doubles->requests)->toHaveCount(1);
+});
+
+it('asks for the structure of the answer and completes when it has it', function (): void {
+    ($this->agent)(fn (AgentBuilder $agent) => $agent->output(Link::class));
+    $this->doubles->answers = [new ModelResponse(new ModelRef('one', 'first'), '{"url":"/a","post":null}', new TokenUsage(10, 5))];
+
+    expect(($this->execute)()->status)->toBe(RunStatus::Completed)
+        ->and($this->doubles->requests[0]->outputSchema['required'])->toBe(['url', 'post']);
+});
+
+it('fails a run whose answer does not have the structure', function (): void {
+    ($this->agent)(fn (AgentBuilder $agent) => $agent->output(Link::class));
+    $this->doubles->answers = [new ModelResponse(new ModelRef('one', 'first'), 'The link is /a.', new TokenUsage(10, 5))];
+
+    $run = ($this->execute)();
+
+    expect($run->status)->toBe(RunStatus::Failed)
+        ->and($run->reason)->toBe('The answer does not have the expected structure: it is not JSON.')
+        ->and($run->cost->micros)->toBeGreaterThan(0);
 });

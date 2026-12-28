@@ -146,10 +146,6 @@ final readonly class ExecuteRun
             throw RunEnded::failed('This security mode is not available yet.');
         }
 
-        if ($agent->output !== null) {
-            throw RunEnded::failed('Structured output is not available yet.');
-        }
-
         $models = $this->router->candidates($agent->profile);
 
         if ($models === []) {
@@ -184,6 +180,10 @@ final readonly class ExecuteRun
             $this->conversations->append($run->id, count($messages) - 1, $response->toMessage());
 
             if (! $response->wantsTools()) {
+                if (($mismatch = $agent->outputSchema?->mismatch($response->text)) !== null) {
+                    throw RunEnded::failed("The answer does not have the expected structure: {$mismatch}.");
+                }
+
                 $this->end($run->id, RunStatus::Completed);
 
                 return;
@@ -229,7 +229,7 @@ final readonly class ExecuteRun
             for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
                 // Read before each paid call: a cancellation stops the attempts left.
                 $this->running($run->id);
-                $request = new ModelRequest($model, $agent->instructions, $messages, $this->maxOutputTokens, min(self::CALL_TIMEOUT, $this->left($deadline)), $tools);
+                $request = new ModelRequest($model, $agent->instructions, $messages, $this->maxOutputTokens, min(self::CALL_TIMEOUT, $this->left($deadline)), $tools, $agent->outputSchema?->schema);
 
                 if ($this->estimator->inputTokens($request) > $agent->policy->limits->maxContextTokens) {
                     throw RunEnded::failed('The conversation grew past its context limit.');

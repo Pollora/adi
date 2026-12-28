@@ -103,3 +103,19 @@ it('does not replace a model the provider does not have', function (): void {
     expect(fn () => (new AiClientModelGateway)->send($request))->toThrow(ModelCallException::class)
         ->and($this->sent)->toBe([]);
 });
+
+it('asks the provider for the shape of the answer through the client of core', function (): void {
+    $this->answers = [[200, fakeCompletion(['content' => '{"title":"T","tone":null}'], 'stop')]];
+    $schema = [
+        'type' => 'object',
+        'properties' => ['title' => ['type' => 'string'], 'tone' => ['type' => ['string', 'null'], 'enum' => ['plain', null]]],
+        'required' => ['title', 'tone'],
+        'additionalProperties' => false,
+    ];
+    $request = fakeRequest([Message::user('Report.')]);
+
+    $answer = (new AiClientModelGateway)->send(new ModelRequest($request->model, 'x', $request->messages, 200, 45, $request->tools, $schema));
+
+    expect($answer->text)->toBe('{"title":"T","tone":null}')
+        ->and($this->sent[0]['body']['response_format'])->toEqual(['type' => 'json_schema', 'json_schema' => $schema]);
+});
