@@ -20,6 +20,7 @@ use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\BudgetLedger;
 use Pollora\Adi\Domain\Port\ConversationStore;
 use Pollora\Adi\Domain\Port\Dispatcher;
+use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\ModelGateway;
 use Pollora\Adi\Domain\Port\ModelRouter;
 use Pollora\Adi\Domain\Port\PricingSource;
@@ -39,7 +40,7 @@ use RuntimeException;
 /**
  * Everything a run touches, in memory, and what it did with it.
  */
-final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, ModelGateway, ModelRouter, PricingSource, RunJournal, RunStore, ToolGateway
+final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, KillSwitch, ModelGateway, ModelRouter, PricingSource, RunJournal, RunStore, ToolGateway
 {
     /** @var array<string, Run> */
     public array $runs = [];
@@ -52,6 +53,9 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
 
     /** @var list<string> */
     public array $dispatched = [];
+
+    /** @var array<string, true> Stopped agents; `*` for all of them. */
+    public array $stopped = [];
 
     /** @var list<ModelRequest> */
     public array $requests = [];
@@ -134,6 +138,29 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
         $busy = count(array_filter($this->runs, static fn (Run $run): bool => $run->agentId === $running->agentId && $run->status === RunStatus::Running));
 
         return $busy >= $limit ? null : $this->update($running);
+    }
+
+    public function stop(?string $agentId = null): void
+    {
+        $this->stopped[$agentId ?? '*'] = true;
+    }
+
+    public function resume(?string $agentId = null): void
+    {
+        unset($this->stopped[$agentId ?? '*']);
+    }
+
+    public function stops(string $agentId): bool
+    {
+        return isset($this->stopped['*']) || isset($this->stopped[$agentId]);
+    }
+
+    public function waiting(?string $agentId, int $limit): array
+    {
+        $waiting = array_filter($this->runs, static fn (Run $run): bool => in_array($run->status, [RunStatus::Queued, RunStatus::AwaitingApproval], true)
+            && ($agentId === null || $run->agentId === $agentId));
+
+        return array_slice(array_keys($waiting), 0, $limit);
     }
 
     public function record(RunEvent $event): void

@@ -21,6 +21,7 @@ use Pollora\Adi\Domain\Model\ModelResponse;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\BudgetLedger;
 use Pollora\Adi\Domain\Port\ConversationStore;
+use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\ModelGateway;
 use Pollora\Adi\Domain\Port\ModelRouter;
 use Pollora\Adi\Domain\Port\PricingSource;
@@ -76,6 +77,7 @@ final readonly class ExecuteRun
         private ToolGateway $tools,
         private BudgetLedger $ledger,
         private PricingSource $prices,
+        private KillSwitch $killSwitch,
         private int $maxOutputTokens = 4096,
         ?Closure $now = null,
         ?Closure $wait = null,
@@ -96,6 +98,18 @@ final readonly class ExecuteRun
         $queued = $this->runs->find($runId);
 
         if ($queued?->status !== RunStatus::Queued) {
+            return;
+        }
+
+        // Queued before the stop, or in the instant it was asked: it ends without starting.
+        if ($this->killSwitch->stops($queued->agentId)) {
+            $reason = RunEnded::stopped()->getMessage();
+            $cancelled = $this->runs->update($queued->become(RunStatus::Cancelled, ($this->now)(), $reason));
+
+            if ($cancelled instanceof Run) {
+                $this->record($cancelled, RunEventType::StatusChanged, ['status' => RunStatus::Cancelled->value, 'reason' => $reason]);
+            }
+
             return;
         }
 
@@ -227,8 +241,8 @@ final readonly class ExecuteRun
             }
 
             for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
-                // Read before each paid call: a cancellation stops the attempts left.
-                $this->running($run->id);
+                // Read before each paid call: a cancellation or a stop ends the attempts left.
+                $this->allowed($run->id);
                 $request = new ModelRequest($model, $agent->instructions, $messages, $this->maxOutputTokens, min(self::CALL_TIMEOUT, $this->left($deadline)), $tools, $agent->outputSchema?->schema);
 
                 if ($this->estimator->inputTokens($request) > $agent->policy->limits->maxContextTokens) {
@@ -386,8 +400,8 @@ final readonly class ExecuteRun
         $results = [];
 
         foreach ($calls as $index => $call) {
-            // Read again each time, so that a cancellation stops the calls that are left.
-            $run = $this->running($run->id);
+            // Read again each time, so that a cancellation or a stop ends the calls that are left.
+            $run = $this->allowed($run->id);
             $this->left($deadline);
 
             $tool = $this->definition($tools, $call->ability);
@@ -449,6 +463,22 @@ final readonly class ExecuteRun
 
         if ($run?->status !== RunStatus::Running) {
             throw RunEnded::byAnother();
+        }
+
+        return $run;
+    }
+
+    /**
+     * The run, if it may still spend or act.
+     *
+     * @throws RunEnded
+     */
+    private function allowed(string $runId): Run
+    {
+        $run = $this->running($runId);
+
+        if ($this->killSwitch->stops($run->agentId)) {
+            throw RunEnded::stopped();
         }
 
         return $run;

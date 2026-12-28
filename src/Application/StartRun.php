@@ -9,9 +9,11 @@ use DateTimeImmutable;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\AgentNotFoundException;
+use Pollora\Adi\Domain\Exception\AgentStoppedException;
 use Pollora\Adi\Domain\Exception\DispatchException;
 use Pollora\Adi\Domain\Exception\InvalidRunInputException;
 use Pollora\Adi\Domain\Port\Dispatcher;
+use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
@@ -31,6 +33,7 @@ final readonly class StartRun
         private AgentRegistry $agents,
         private RunStore $runs,
         private Dispatcher $dispatcher,
+        private KillSwitch $killSwitch,
         ?Closure $now = null,
     ) {
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable;
@@ -46,6 +49,7 @@ final readonly class StartRun
      * @return Run|null The queued run, or null when the same work already has one.
      *
      * @throws AgentNotFoundException
+     * @throws AgentStoppedException
      * @throws InvalidRunInputException
      */
     public function start(
@@ -57,6 +61,10 @@ final readonly class StartRun
         string $occurrence = '',
     ): ?Run {
         $this->agents->get($agentId);
+
+        if ($this->killSwitch->stops($agentId)) {
+            throw AgentStoppedException::named($agentId);
+        }
 
         $run = Run::queue(
             $this->uuid(),

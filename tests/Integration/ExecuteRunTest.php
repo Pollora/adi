@@ -19,6 +19,7 @@ use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
@@ -73,7 +74,7 @@ it('carries a queued run through a model, an ability of core and back', function
     };
 
     try {
-        $queued = (new StartRun($agents, $runs, $dispatcher))->start($name, Trigger::manual());
+        $queued = (new StartRun($agents, $runs, $dispatcher, new WpdbKillSwitch($wpdb)))->start($name, Trigger::manual());
         (new ExecuteRun(
             $agents,
             $runs,
@@ -84,6 +85,7 @@ it('carries a queued run through a model, an ability of core and back', function
             new AbilityToolGateway($agents, $account),
             new WpdbBudgetLedger($wpdb),
             new ConfiguredPricingSource([FakeProvider::ID.'/fake-1' => ['input' => 2, 'output' => 10]]),
+            new WpdbKillSwitch($wpdb),
         ))->execute($queued->id);
     } finally {
         remove_filter('pre_http_request', $intercept);

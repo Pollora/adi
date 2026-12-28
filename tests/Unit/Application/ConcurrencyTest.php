@@ -16,10 +16,10 @@ beforeEach(function (): void {
     $this->agents = new AgentRegistry;
     $this->agents->add((new AgentBuilder('writer'))->instructions('Write.')->limits(maxConcurrentRuns: 2));
 
-    $this->queue = fn (string $occurrence) => (new StartRun($this->agents, $this->doubles, $this->doubles, fn () => $this->clock))
+    $this->queue = fn (string $occurrence) => (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
         ->start('writer', Trigger::manual(), occurrence: $occurrence);
     $this->execute = fn (string $id) => (new ExecuteRun(
-        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
+        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
         now: fn () => $this->clock,
     ))->execute($id);
 });
@@ -51,7 +51,7 @@ it('takes the run once a place is free', function (): void {
 
 it('counts only the runs of the same agent', function (): void {
     $this->agents->add((new AgentBuilder('other'))->instructions('Other.')->limits(maxConcurrentRuns: 1));
-    $busy = (new StartRun($this->agents, $this->doubles, $this->doubles, fn () => $this->clock))->start('other', Trigger::manual());
+    $busy = (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))->start('other', Trigger::manual());
     $this->doubles->runs[$busy->id] = $busy->become(RunStatus::Running, $this->clock);
     $mine = ($this->queue)('a');
 

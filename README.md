@@ -103,9 +103,9 @@ global $wpdb;
 `StartRun` admits the work a trigger asks for and hands it to a `Dispatcher`; `ExecuteRun` then carries it, in the background, through the model and its tools. No trigger ships yet: nothing starts by itself.
 
 ```php
-$run = (new StartRun($agents, $runs, $dispatcher))->start('seo-writer', Trigger::manual(), ['post' => 42]);
+$run = (new StartRun($agents, $runs, $dispatcher, $killSwitch))->start('seo-writer', Trigger::manual(), ['post' => 42]);
 
-(new ExecuteRun($agents, $runs, $journal, $conversations, $router, $gateway, $tools, $ledger, $prices))->execute($run->id);
+(new ExecuteRun($agents, $runs, $journal, $conversations, $router, $gateway, $tools, $ledger, $prices, $killSwitch))->execute($run->id);
 ```
 
 `RunScheduler` listens for the runs `WordPressDispatcher` sends, to Action Scheduler when it is there and to WP-Cron otherwise:
@@ -115,6 +115,16 @@ $run = (new StartRun($agents, $runs, $dispatcher))->start('seo-writer', Trigger:
 ```
 
 Every five minutes `SweepRuns` sends again the runs still queued, and fails those silent for longer than they may last, naming the calls whose outcome is unknown. A run that lost its process is not started again. Both rest on WP-Cron: on a quiet site, or with `DISABLE_WP_CRON`, call `wp-cron.php` from a system cron. A run holds its worker for as long as it lasts, so the other tasks of the same queue wait behind it. An agent runs three runs at once at most (`limits(maxConcurrentRuns: …)`): the others stay queued, and the sweep sends them again five minutes later or more, the longest unsent first. With a backlog, a run may wait through several sweeps after a place is free.
+
+The kill switch stops one agent or all of them, with `$killSwitch = new WpdbKillSwitch($wpdb)`:
+
+```php
+$stop = new StopAgents($agents, $runs, $journal, $killSwitch);
+$stop->stop('seo-writer'); // or $stop->stop() for every agent
+$stop->resume('seo-writer');
+```
+
+A stopped agent refuses new runs, the runs waiting for a worker or an approval are cancelled, and a running one stops before its next model call or tool call. The two levels are independent: `resume()` does not restart an agent stopped by name.
 
 `ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits; approving is not available yet. A dry run executes only the abilities that read. An agent with `#[Output(SeoReport::class)]` completes only when its answer is JSON with exactly the public properties of that class: strings, numbers, booleans, backed enums, objects, and arrays whose items are named by `#[ListOf(...)]`. adi checks the answer itself, whatever the provider does with the schema; no real provider has been tried yet. Agents declaring another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
 
