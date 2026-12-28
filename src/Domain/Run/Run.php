@@ -99,6 +99,20 @@ final readonly class Run
     }
 
     /**
+     * The queued run, sent to a worker once more. It goes behind the runs not sent since.
+     *
+     * @throws InvalidRunTransitionException When the run is not queued.
+     */
+    public function resent(DateTimeImmutable $at): self
+    {
+        if ($this->status !== RunStatus::Queued) {
+            throw InvalidRunTransitionException::resendOutsideQueued($this->id, $this->status);
+        }
+
+        return $this->with($this->status, $this->cost, $this->steps, $at, $this->reason);
+    }
+
+    /**
      * Record one model call.
      *
      * @throws InvalidRunTransitionException When the run is not running.

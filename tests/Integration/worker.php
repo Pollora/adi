@@ -9,6 +9,7 @@ declare(strict_types=1);
  *     php worker.php hold <reservation> <file> locks a reservation, says so by creating the file, waits
  *     php worker.php add <agent> <signal>      stores a run of the same work as the others
  *     php worker.php claim <run> <signal>      takes a queued run
+ *     php worker.php take <run> <signal>       takes a queued run of an agent limited to two at once
  */
 
 use Pollora\Adi\Domain\Agent\AgentBudget;
@@ -48,18 +49,20 @@ if ($mode === 'hold') {
     exit(0);
 }
 
-if ($mode === 'add' || $mode === 'claim') {
+if ($mode === 'add' || $mode === 'claim' || $mode === 'take') {
     $runs = new WpdbRunStore($wpdb);
     $won = false;
     $errors = [];
 
     try {
         // Read before the start, so that every process holds the same state when it writes.
-        $run = $mode === 'claim' ? $runs->find($subject) : integrationRun($subject);
+        $run = $mode === 'add' ? integrationRun($subject) : $runs->find($subject);
         awaitSignal($argument);
-        $won = $mode === 'claim'
-            ? $runs->update($run->become(RunStatus::Running, new DateTimeImmutable)) !== null
-            : $runs->add($run);
+        $won = match ($mode) {
+            'claim' => $runs->update($run->become(RunStatus::Running, new DateTimeImmutable)) !== null,
+            'take' => $runs->take($run->become(RunStatus::Running, new DateTimeImmutable), 2) !== null,
+            default => $runs->add($run),
+        };
     } catch (Throwable $error) {
         $errors[] = $error->getMessage();
     }

@@ -42,6 +42,7 @@ it('refuses a run without a real cap', function (Closure $limits): void {
     'steps' => fn (): RunLimits => new RunLimits(maxSteps: 0),
     'seconds' => fn (): RunLimits => new RunLimits(maxSeconds: 0),
     'context' => fn (): RunLimits => new RunLimits(maxContextTokens: 0),
+    'concurrent' => fn (): RunLimits => new RunLimits(maxConcurrentRuns: 0),
 ]);
 
 it('names what starts the agent', function (Trigger $trigger, TriggerType $type, string $name): void {

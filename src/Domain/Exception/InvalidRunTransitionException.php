@@ -21,6 +21,14 @@ final class InvalidRunTransitionException extends DomainException
     }
 
     /**
+     * Only a queued run is sent to a worker again.
+     */
+    public static function resendOutsideQueued(string $runId, RunStatus $status): self
+    {
+        return new self(sprintf('Run "%s" cannot be sent again while it is "%s".', $runId, $status->value));
+    }
+
+    /**
      * Only a running run may call a model.
      */
     public static function stepOutsideRunning(string $runId, RunStatus $status): self

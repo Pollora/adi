@@ -79,6 +79,9 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
 
     public ?\Throwable $dispatchFails = null;
 
+    /** Every update is refused, as when another process wrote the run first. */
+    public bool $updateRefused = false;
+
     /** @var Closure(ToolCall): void|null */
     public ?Closure $onExecute = null;
 
@@ -119,11 +122,18 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
 
     public function update(Run $run): ?Run
     {
-        if ($this->runs[$run->id]->revision !== $run->revision) {
+        if ($this->updateRefused || $this->runs[$run->id]->revision !== $run->revision) {
             return null;
         }
 
         return $this->runs[$run->id] = $run->atRevision($run->revision + 1);
+    }
+
+    public function take(Run $running, int $limit): ?Run
+    {
+        $busy = count(array_filter($this->runs, static fn (Run $run): bool => $run->agentId === $running->agentId && $run->status === RunStatus::Running));
+
+        return $busy >= $limit ? null : $this->update($running);
     }
 
     public function record(RunEvent $event): void
@@ -148,6 +158,9 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
     public function idle(RunStatus $status, DateTimeImmutable $since, int $limit): array
     {
         $idle = array_filter($this->runs, static fn (Run $run): bool => $run->status === $status && $run->changedAt <= $since);
+
+        // Longest idle first, as the store does; a stable sort keeps the order runs were added in.
+        uasort($idle, static fn (Run $one, Run $other): int => $one->changedAt <=> $other->changedAt);
 
         return array_slice(array_keys($idle), 0, $limit);
     }

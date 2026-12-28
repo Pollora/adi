@@ -27,6 +27,9 @@ final class WpdbRunStore implements RunStore
     /** Characters of a reason kept: under the 65535 bytes of its column, whatever they are. */
     private const int REASON_LENGTH = 2000;
 
+    /** Seconds to wait for the lock of an agent: taking a run is a count and a write. */
+    private const int LOCK_WAIT = 5;
+
     private readonly RunSchema $schema;
 
     /**
@@ -125,6 +128,42 @@ final class WpdbRunStore implements RunStore
         }
 
         return $changed === 1 ? $run->atRevision($run->revision + 1) : null;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The count and the write sit under one lock per agent: the database says who is
+     * in, as it does for the idempotency key. A lock that cannot be had leaves the run
+     * queued.
+     *
+     * @throws RunStoreException
+     */
+    public function take(Run $running, int $limit): ?Run
+    {
+        // Names are shared by the whole database server, so the table is part of it.
+        $lock = 'adi_'.md5($this->schema->runs().'|'.$running->agentId);
+
+        if ((int) $this->database->get_var($this->database->prepare('SELECT GET_LOCK(%s, %d)', $lock, self::LOCK_WAIT)) !== 1) {
+            return null;
+        }
+
+        try {
+            $busy = $this->database->get_var($this->database->prepare(
+                'SELECT COUNT(*) FROM %i WHERE agent_id = %s AND status = %s',
+                $this->schema->runs(),
+                $running->agentId,
+                RunStatus::Running->value,
+            ));
+
+            if ($this->database->last_error !== '') {
+                throw RunStoreException::readFailed($this->database->last_error);
+            }
+
+            return (int) $busy >= $limit ? null : $this->update($running);
+        } finally {
+            $this->database->get_var($this->database->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        }
     }
 
     /**

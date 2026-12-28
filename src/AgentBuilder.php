@@ -149,16 +149,17 @@ final class AgentBuilder
     }
 
     /**
-     * Cap the length of a run.
+     * Cap the length of a run, and how many runs of this agent go on at the same time.
      *
      * @throws InvalidAgentDefinitionException When a limit is below 1.
      */
-    public function limits(?int $maxSteps = null, ?int $maxSeconds = null, ?int $maxContextTokens = null): self
+    public function limits(?int $maxSteps = null, ?int $maxSeconds = null, ?int $maxContextTokens = null, ?int $maxConcurrentRuns = null): self
     {
         $this->limits = new RunLimits(
             $maxSteps ?? $this->limits->maxSteps,
             $maxSeconds ?? $this->limits->maxSeconds,
             $maxContextTokens ?? $this->limits->maxContextTokens,
+            $maxConcurrentRuns ?? $this->limits->maxConcurrentRuns,
         );
 
         return $this;
