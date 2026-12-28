@@ -77,6 +77,10 @@ final class AbilityToolGateway implements ToolGateway
             return ToolResult::failure($call, 'This agent may not use this ability.');
         }
 
+        if (! $call->readable) {
+            return ToolResult::failure($call, 'The arguments of this call could not be read.');
+        }
+
         $ability = wp_has_ability($call->ability) ? wp_get_ability($call->ability) : null;
 
         if (! $ability instanceof WP_Ability) {

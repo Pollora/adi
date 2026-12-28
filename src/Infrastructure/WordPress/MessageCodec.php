@@ -26,7 +26,7 @@ final class MessageCodec
             'role' => $message->role->value,
             'text' => $message->text,
             'calls' => array_map(
-                static fn (ToolCall $call): array => ['id' => $call->id, 'ability' => $call->ability, 'arguments' => $call->arguments],
+                static fn (ToolCall $call): array => ['id' => $call->id, 'ability' => $call->ability, 'arguments' => $call->arguments, 'readable' => $call->readable],
                 $message->toolCalls,
             ),
             'results' => array_map(
@@ -48,7 +48,7 @@ final class MessageCodec
         $message = match (MessageRole::from((string) $values['role'])) {
             MessageRole::User => Message::user((string) $values['text']),
             MessageRole::Model => Message::model((string) $values['text'], ...array_map(
-                static fn (array $call): ToolCall => new ToolCall((string) $call['id'], (string) $call['ability'], (array) $call['arguments']),
+                static fn (array $call): ToolCall => new ToolCall((string) $call['id'], (string) $call['ability'], (array) $call['arguments'], (bool) $call['readable']),
                 array_values((array) $values['calls']),
             )),
             MessageRole::Tool => Message::toolResults(...array_map(self::result(...), array_values((array) $values['results']))),

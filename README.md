@@ -98,6 +98,18 @@ global $wpdb;
 
 `AiClientModelGateway` sends a request through the AI Client of WordPress. It asks exactly the model the request names, never a substitute, declares the abilities as tools without letting the client run them, and says whether a failed call is worth trying again. The client reports no cached tokens, so a cost computed from it can exceed what the provider bills when its cache is used.
 
+## Running an agent
+
+`StartRun` admits the work a trigger asks for and hands it to a `Dispatcher`; `ExecuteRun` then carries it, in the background, through the model and its tools. No dispatcher ships yet: nothing starts by itself.
+
+```php
+$run = (new StartRun($agents, $runs, $dispatcher))->start('seo-writer', Trigger::manual(), ['post' => 42]);
+
+(new ExecuteRun($agents, $runs, $journal, $conversations, $router, $gateway, $tools, $ledger, $prices))->execute($run->id);
+```
+
+`ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits; approving is not available yet. A dry run executes only the abilities that read. Agents declaring a structured output or another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
+
 ## Packages
 
 | Package | Role |

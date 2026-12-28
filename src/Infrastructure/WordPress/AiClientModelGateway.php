@@ -222,7 +222,7 @@ final class AiClientModelGateway implements ModelGateway
 
             if ($call instanceof FunctionCall) {
                 $name = (string) $call->getName();
-                $calls[] = new ToolCall($call->getId() ?? self::MADE_UP_ID.wp_generate_uuid4(), $functions[$name] ?? $name, $this->arguments($call->getArgs()));
+                $calls[] = new ToolCall($call->getId() ?? self::MADE_UP_ID.wp_generate_uuid4(), $functions[$name] ?? $name, $this->arguments($call->getArgs()), $this->readable($call->getArgs()));
             } elseif ($part->getChannel()->isContent()) {
                 $text .= (string) $part->getText();
             }
@@ -243,8 +243,7 @@ final class AiClientModelGateway implements ModelGateway
     }
 
     /**
-     * The arguments of a call. What cannot be read is kept, so that the ability
-     * refuses it rather than runs as if nothing had been asked.
+     * The arguments of a call. What cannot be read is kept, for the journal and the replay.
      *
      * @return array<string, mixed>
      */
@@ -254,9 +253,17 @@ final class AiClientModelGateway implements ModelGateway
             return [];
         }
 
-        $read = is_string($arguments) ? json_decode($arguments, true) : (array) $arguments;
+        return $this->readable($arguments)
+            ? (array) (is_string($arguments) ? json_decode($arguments, true) : $arguments)
+            : ['unreadable_arguments' => $arguments];
+    }
 
-        return is_array($read) ? $read : ['unreadable_arguments' => $arguments];
+    /**
+     * Whether what the model wrote as arguments can be read.
+     */
+    private function readable(mixed $arguments): bool
+    {
+        return ! is_string($arguments) || $arguments === '' || is_array(json_decode($arguments, true));
     }
 
     /**
