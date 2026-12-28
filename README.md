@@ -86,7 +86,7 @@ The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress co
 
 ## Storing runs
 
-`WpdbRunStore`, `WpdbRunJournal` and `WpdbConversationStore` keep the state of each run, what happened during it and what was said, in three tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run changes only from the status its writer read, and a place in a conversation is written once. Nothing is purged yet.
+`WpdbRunStore`, `WpdbRunJournal` and `WpdbConversationStore` keep the state of each run, what happened during it and what was said, in three tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. Nothing is purged yet.
 
 ```php
 global $wpdb;

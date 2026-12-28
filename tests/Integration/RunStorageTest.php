@@ -44,16 +44,22 @@ function storedRun(string $agent, ?int $initiatedBy = null): Run
 }
 
 /**
- * Run the worker in several processes at once.
+ * Run the worker in several processes, and release them together.
  *
  * @return list<bool> What each was answered.
  */
-function contend(int $processes, string ...$arguments): array
+function contend(int $processes, string $mode, string $subject): array
 {
-    $start = (string) (time() + 3);
-    $workers = array_map(fn (): array => worker($arguments[0], $arguments[1], $start), range(1, $processes));
+    $signal = sys_get_temp_dir().'/adi-go-'.wp_generate_uuid4();
+    $workers = array_map(fn (): array => worker($mode, $subject, $signal), range(1, $processes));
 
-    return array_map(static function (array $worker): bool {
+    foreach ($workers as [, $output]) {
+        expect(fgets($output))->toBe("ready\n");
+    }
+
+    touch($signal);
+
+    $answers = array_map(static function (array $worker): bool {
         [$process, $output] = $worker;
         $report = json_decode((string) stream_get_contents($output), true);
         proc_close($process);
@@ -62,6 +68,10 @@ function contend(int $processes, string ...$arguments): array
 
         return $report['won'];
     }, $workers);
+
+    unlink($signal);
+
+    return $answers;
 }
 
 it('reads a run back as it was stored', function (): void {
@@ -94,26 +104,50 @@ it('lets one process only take a queued run', function (): void {
         ->and($this->runs->find($run->id)?->status)->toBe(RunStatus::Running);
 });
 
-it('changes a run only from the status it was read in', function (): void {
+it('refuses a writer who read an older version of the run', function (): void {
     $queued = storedRun($this->agent);
     $this->runs->add($queued);
     $at = new DateTimeImmutable('2026-12-28 10:00:05 UTC');
-    $running = $queued->become(RunStatus::Running, $at);
+    $running = $this->runs->update($queued->become(RunStatus::Running, $at));
 
-    expect($this->runs->update($running, RunStatus::Queued))->toBeTrue()
-        // Nothing differs from the stored row, yet the status matches: still a success.
-        ->and($this->runs->update($running, RunStatus::Running))->toBeTrue();
+    // A worker and an administrator hold the same running run; the worker writes first.
+    $seenByAdministrator = $this->runs->find($queued->id);
+    $stepped = $this->runs->update($running->step(Money::of(0.25), $at));
 
-    $stepped = $running->step(Money::of(0.25), $at);
-    $this->runs->update($stepped, RunStatus::Running);
-    $this->runs->update($stepped->become(RunStatus::Cancelled, $at, 'Stopped by an administrator.'), RunStatus::Running);
+    expect($stepped)->not->toBeNull()
+        ->and($this->runs->update($seenByAdministrator->become(RunStatus::Cancelled, $at)))->toBeNull();
 
-    expect($this->runs->update($stepped->become(RunStatus::Completed, $at), RunStatus::Running))->toBeFalse()
-        ->and($this->runs->find($queued->id))->status->toBe(RunStatus::Cancelled)
+    // Read again, the cancellation passes and the cost stays; the worker can no longer complete the run.
+    $cancelled = $this->runs->update($this->runs->find($queued->id)->become(RunStatus::Cancelled, $at, 'Stopped by an administrator.'));
+
+    expect($this->runs->update($stepped->become(RunStatus::Completed, $at)))->toBeNull()
+        ->and($this->runs->find($queued->id))->toEqual($cancelled)
+        ->status->toBe(RunStatus::Cancelled)
         ->reason->toBe('Stopped by an administrator.')
         ->steps->toBe(1)
         ->cost->micros->toBe(250_000);
 });
+
+it('writes a run that changes nothing but its version', function (): void {
+    $queued = storedRun($this->agent);
+    $this->runs->add($queued);
+    $running = $this->runs->update($queued->become(RunStatus::Running, new DateTimeImmutable('2026-12-28 10:00:05 UTC')));
+
+    expect($this->runs->update($running))->not->toBeNull();
+});
+
+it('ends a run whatever its reason holds', function (string $reason, string $kept): void {
+    $queued = storedRun($this->agent);
+    $this->runs->add($queued);
+    $failed = $queued->become(RunStatus::Failed, new DateTimeImmutable, $reason);
+
+    expect($this->runs->update($failed))->not->toBeNull()
+        ->and($this->runs->find($queued->id)?->reason)->toBe($kept);
+})->with([
+    'bytes that are not UTF-8' => ["bad \xC3 byte", "bad \u{FFFD} byte"],
+    'more than its column holds' => [str_repeat('é', 40_000), str_repeat('é', 2000)],
+    'characters of four bytes' => ['🍮 failed', '🍮 failed'],
+]);
 
 it('does not take a database failure for a duplicate', function (): void {
     global $wpdb;

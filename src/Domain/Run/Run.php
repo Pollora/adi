@@ -20,6 +20,7 @@ final readonly class Run
     /**
      * @param  array<array-key, mixed>  $inputs
      * @param  int|null  $initiatedBy  The user who asked for the run, whose rights then bound it.
+     * @param  int  $revision  Which stored version of the run this was read from.
      */
     private function __construct(
         public string $id,
@@ -34,6 +35,7 @@ final readonly class Run
         public DateTimeImmutable $queuedAt,
         public DateTimeImmutable $changedAt,
         public ?string $reason,
+        public int $revision = 0,
     ) {}
 
     /**
@@ -69,8 +71,17 @@ final readonly class Run
         DateTimeImmutable $queuedAt,
         DateTimeImmutable $changedAt,
         ?string $reason,
+        int $revision = 0,
     ): self {
-        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason);
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason, $revision);
+    }
+
+    /**
+     * The same run as a store holds it after writing it.
+     */
+    public function atRevision(int $revision): self
+    {
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $this->status, $this->cost, $this->steps, $this->queuedAt, $this->changedAt, $this->reason, $revision);
     }
 
     /**
@@ -106,6 +117,6 @@ final readonly class Run
      */
     private function with(RunStatus $status, Money $cost, int $steps, DateTimeImmutable $at, ?string $reason): self
     {
-        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason);
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason, $this->revision);
     }
 }

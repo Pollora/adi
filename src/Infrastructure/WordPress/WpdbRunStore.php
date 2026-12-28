@@ -20,10 +20,13 @@ use wpdb;
  * Runs in the database of the site.
  *
  * The database decides between two processes: the idempotency key is unique,
- * and a run is only changed from the status its writer read.
+ * and a run is only changed by a writer who read its latest version.
  */
 final class WpdbRunStore implements RunStore
 {
+    /** Characters of a reason kept: under the 65535 bytes of its column, whatever they are. */
+    private const int REASON_LENGTH = 2000;
+
     private readonly RunSchema $schema;
 
     /**
@@ -58,7 +61,7 @@ final class WpdbRunStore implements RunStore
             'steps' => $run->steps,
             'queued_at' => $this->utc($run->queuedAt),
             'changed_at' => $this->utc($run->changedAt),
-            'reason' => $run->reason,
+            'reason' => $run->reason === null ? null : $this->text($run->reason),
         ]);
 
         $error = $this->database->last_error;
@@ -103,26 +106,25 @@ final class WpdbRunStore implements RunStore
      *
      * @throws RunStoreException
      */
-    public function update(Run $run, RunStatus $expected): bool
+    public function update(Run $run): ?Run
     {
-        // The revision makes the row change even when nothing else does, so that no row changed means another status.
         $changed = $this->database->query((string) $this->database->prepare(
-            "UPDATE %i SET status = %s, cost = %d, steps = %d, changed_at = %s, reason = NULLIF(%s, ''), revision = revision + 1 WHERE id = %s AND status = %s",
+            "UPDATE %i SET status = %s, cost = %d, steps = %d, changed_at = %s, reason = NULLIF(%s, ''), revision = revision + 1 WHERE id = %s AND revision = %d",
             $this->schema->runs(),
             $run->status->value,
             $run->cost->micros,
             $run->steps,
             $this->utc($run->changedAt),
-            (string) $run->reason,
+            $this->text((string) $run->reason),
             $run->id,
-            $expected->value,
+            $run->revision,
         ));
 
         if ($changed === false) {
             throw RunStoreException::writeFailed($this->database->last_error);
         }
 
-        return $changed === 1;
+        return $changed === 1 ? $run->atRevision($run->revision + 1) : null;
     }
 
     /**
@@ -155,7 +157,19 @@ final class WpdbRunStore implements RunStore
             new DateTimeImmutable((string) $row['queued_at'], $utc),
             new DateTimeImmutable((string) $row['changed_at'], $utc),
             $row['reason'] === null ? null : (string) $row['reason'],
+            (int) $row['revision'],
         );
+    }
+
+    /**
+     * A reason often quotes an error, which may hold bytes the database refuses:
+     * the run must still end. Cut so that it fits its column.
+     */
+    private function text(string $value): string
+    {
+        [$clean] = Json::decode(Json::encode([$value]));
+
+        return mb_substr((string) $clean, 0, self::REASON_LENGTH);
     }
 
     /**
