@@ -65,7 +65,7 @@ final readonly class SweepRuns
                     $run = $this->runs->find($id);
 
                     match ($run?->status) {
-                        RunStatus::Queued => $this->dispatcher->dispatch($run->id),
+                        RunStatus::Queued => $this->resend($run),
                         RunStatus::Running => $this->abandon($run),
                         default => null,
                     };
@@ -77,6 +77,22 @@ final readonly class SweepRuns
 
         if ($first instanceof Throwable) {
             throw $first;
+        }
+    }
+
+    /**
+     * Send a queued run again, once it is written that it was.
+     *
+     * A run refused because its agent is full stays queued: left as old as it was, it
+     * would be picked first by every sweep and hide the runs behind a full batch. It is
+     * written before it is sent, so that the worker reads the version it will change.
+     *
+     * @throws Throwable
+     */
+    private function resend(Run $run): void
+    {
+        if ($this->runs->update($run->resent(($this->now)())) instanceof Run) {
+            $this->dispatcher->dispatch($run->id);
         }
     }
 

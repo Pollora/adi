@@ -8,6 +8,7 @@ use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\SweepRuns;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\DispatchException;
+use Pollora\Adi\Domain\Exception\InvalidRunTransitionException;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
@@ -120,4 +121,40 @@ it('sees to the other runs when one fails, then reports it', function (): void {
 
     expect(fn () => ($this->sweep)(1200))->toThrow(DispatchException::class)
         ->and($this->doubles->runs[$second->id]->status)->toBe(RunStatus::Failed);
+});
+
+it('reaches the lost run of another agent behind a backlog that finds no room', function (): void {
+    $this->agents->add((new AgentBuilder('other'))->instructions('Other.'));
+    ($this->running)('busy');
+
+    for ($i = 0; $i < 100; $i++) {
+        ($this->queued)("waiting-{$i}");
+    }
+
+    $this->clock = $this->clock->modify('+1 second');
+    $other = (new StartRun($this->agents, $this->doubles, $this->doubles, fn () => $this->clock))->start('other', Trigger::manual());
+    $this->doubles->dispatched = [];
+
+    // The full agent takes the whole batch of the first pass.
+    ($this->sweep)(300);
+    expect($this->doubles->dispatched)->toHaveCount(100)->not->toContain($other->id);
+
+    ($this->sweep)(600);
+    expect($this->doubles->dispatched)->toContain($other->id);
+});
+
+it('does not send a queued run another process changed in the meantime', function (): void {
+    $run = ($this->queued)();
+    $this->doubles->dispatched = [];
+    $this->doubles->updateRefused = true;
+
+    ($this->sweep)(300);
+
+    expect($this->doubles->dispatched)->toBe([]);
+});
+
+it('sends again a queued run only', function (): void {
+    $run = ($this->running)();
+
+    expect(fn () => $run->resent($this->clock))->toThrow(InvalidRunTransitionException::class);
 });
