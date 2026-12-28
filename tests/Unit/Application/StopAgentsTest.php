@@ -110,3 +110,20 @@ it('stops a running run before its next tool call, the cost kept', function (): 
         ->and($this->doubles->requests)->toHaveCount(1)
         ->and($this->doubles->journalled(RunEventType::ToolStarted))->toBe([]);
 });
+
+it('does not set aside for approval a run stopped during the model call', function (): void {
+    $this->agents = new AgentRegistry;
+    $this->agents->add((new AgentBuilder('writer'))->instructions('Write.')->uses('site/write')->requiresApproval());
+    $run = ($this->start)('writer');
+    $this->doubles->answers = [function (): ModelResponse {
+        ($this->switch)()->stop('writer');
+
+        return new ModelResponse(new ModelRef('one', 'first'), '', new TokenUsage(10, 10), [new ToolCall('1', 'site/write')]);
+    }];
+
+    ($this->execute)($run->id);
+
+    expect(($this->status)($run->id))->toBe(RunStatus::Cancelled)
+        ->and($this->doubles->runs[$run->id]->cost->micros)->toBeGreaterThan(0)
+        ->and($this->doubles->journalled(RunEventType::ApprovalRequested))->toBe([]);
+});

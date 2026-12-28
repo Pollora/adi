@@ -67,7 +67,11 @@ it('finds the waiting runs of one agent or of all', function (): void {
     expect($runs->waiting($this->agent, 10))->toBe([$mine->id])
         ->and($runs->waiting(null, 10))->toHaveCount(2);
 
-    $runs->update($mine->become(RunStatus::Running, new DateTimeImmutable));
+    $running = $runs->update($mine->become(RunStatus::Running, new DateTimeImmutable));
 
     expect($runs->waiting($this->agent, 10))->toBe([]);
+
+    $runs->update($running->become(RunStatus::AwaitingApproval, new DateTimeImmutable));
+
+    expect($runs->waiting($this->agent, 10))->toBe([$mine->id]);
 });

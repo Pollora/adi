@@ -203,7 +203,8 @@ final readonly class ExecuteRun
                 return;
             }
 
-            $run = $this->running($run->id);
+            // A stopped run is not set aside for an approval either: it would wait there, to be approved later.
+            $run = $this->allowed($run->id);
 
             // No step left to read the results with: nothing is written for nothing.
             if ($run->steps >= $limits->maxSteps) {
