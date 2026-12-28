@@ -13,4 +13,10 @@ use ShipMonk\ComposerDependencyAnalyser\Config\ErrorType;
  */
 $configuration = require __DIR__.'/vendor/pollora/harness/presets/composer-dependency-analyser.php';
 
-return $configuration->ignoreErrorsOnPackage('wordpress/php-ai-client', [ErrorType::DEV_DEPENDENCY_IN_PROD]);
+/*
+ * Action Scheduler is optional and has no autoloader: it is used only when the
+ * site has loaded it.
+ */
+return $configuration
+    ->ignoreErrorsOnPackage('wordpress/php-ai-client', [ErrorType::DEV_DEPENDENCY_IN_PROD])
+    ->ignoreUnknownClasses(['ActionScheduler']);

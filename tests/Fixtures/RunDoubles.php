@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pollora\Adi\Tests\Fixtures;
 
 use Closure;
+use DateTimeImmutable;
 use Pollora\Adi\Domain\Agent\AgentBudget;
 use Pollora\Adi\Domain\Agent\TaskProfile;
 use Pollora\Adi\Domain\Budget\Reservation;
@@ -28,6 +29,7 @@ use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunEventType;
+use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Domain\Tool\ToolDefinition;
 use Pollora\Adi\Domain\Tool\ToolEffect;
@@ -74,6 +76,8 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
     public ?Money $room = null;
 
     public ?\Throwable $debitFails = null;
+
+    public ?\Throwable $dispatchFails = null;
 
     /** @var Closure(ToolCall): void|null */
     public ?Closure $onExecute = null;
@@ -141,8 +145,19 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, M
         $this->conversations[$runId][] = $message;
     }
 
+    public function idle(RunStatus $status, DateTimeImmutable $since, int $limit): array
+    {
+        $idle = array_filter($this->runs, static fn (Run $run): bool => $run->status === $status && $run->changedAt <= $since);
+
+        return array_slice(array_keys($idle), 0, $limit);
+    }
+
     public function dispatch(string $runId): void
     {
+        if ($this->dispatchFails instanceof \Throwable) {
+            throw $this->dispatchFails;
+        }
+
         $this->dispatched[] = $runId;
     }
 

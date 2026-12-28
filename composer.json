@@ -22,6 +22,9 @@
         "pollora/discovery": "^0.3.1 || ^1.0",
         "spatie/php-structure-discoverer": "^2.4"
     },
+    "suggest": {
+        "woocommerce/action-scheduler": "Carries runs in a persistent queue instead of WP-Cron events."
+    },
     "require-dev": {
         "antecedent/patchwork": "^2.2.6",
         "brain/monkey": "^2.6",
@@ -31,6 +34,7 @@
         "phpstan/phpstan": "^2.1",
         "pollora/harness": "^0.1.53",
         "szepeviktor/phpstan-wordpress": "^2.0",
+        "woocommerce/action-scheduler": "^4.2",
         "wordpress/php-ai-client": "^1.5"
     },
     "autoload": {

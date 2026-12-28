@@ -128,6 +128,28 @@ final class WpdbRunStore implements RunStore
     }
 
     /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function idle(RunStatus $status, DateTimeImmutable $since, int $limit): array
+    {
+        $ids = $this->database->get_col($this->database->prepare(
+            'SELECT id FROM %i WHERE status = %s AND changed_at <= %s ORDER BY changed_at, id LIMIT %d',
+            $this->schema->runs(),
+            $status->value,
+            $this->utc($since),
+            $limit,
+        ));
+
+        if ($this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return array_values(array_map(strval(...), $ids));
+    }
+
+    /**
      * A run as its row describes it.
      *
      * @param  array<string, mixed>  $row
