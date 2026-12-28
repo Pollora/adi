@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * A second PHP process on the same database, for what one connection cannot show.
  *
- *     php worker.php race <agent> <start at>   reserves 0.01 two hundred times against a monthly cap of 10
+ *     php worker.php race <agent> <signal>      reserves 0.01 two hundred times against a monthly cap of 10
  *     php worker.php hold <reservation> <file> locks a reservation, says so by creating the file, waits
  *     php worker.php add <agent> <signal>      stores a run of the same work as the others
  *     php worker.php claim <run> <signal>      takes a queued run
@@ -21,6 +21,18 @@ use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
 require __DIR__.'/bootstrap.php';
 require __DIR__.'/run.php';
+
+/**
+ * Say so, then wait for the others: how long WordPress takes to load then has no say in a race.
+ */
+function awaitSignal(string $signal): void
+{
+    echo "ready\n";
+
+    for ($i = 0; $i < 60_000 && ! file_exists($signal); $i++) {
+        usleep(1000);
+    }
+}
 
 global $wpdb;
 
@@ -44,13 +56,7 @@ if ($mode === 'add' || $mode === 'claim') {
     try {
         // Read before the start, so that every process holds the same state when it writes.
         $run = $mode === 'claim' ? $runs->find($subject) : integrationRun($subject);
-        // Say so, then wait for the others: how long WordPress takes to load then has no say in the race.
-        echo "ready\n";
-
-        for ($i = 0; $i < 60_000 && ! file_exists($argument); $i++) {
-            usleep(1000);
-        }
-
+        awaitSignal($argument);
         $won = $mode === 'claim'
             ? $runs->update($run->become(RunStatus::Running, new DateTimeImmutable)) !== null
             : $runs->add($run);
@@ -66,7 +72,7 @@ $taken = 0;
 $errors = [];
 
 // Every process starts at the same instant.
-time_sleep_until((float) $argument);
+awaitSignal($argument);
 
 for ($i = 0; $i < 200; $i++) {
     try {
