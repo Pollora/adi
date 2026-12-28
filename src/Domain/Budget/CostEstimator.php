@@ -35,11 +35,19 @@ final class CostEstimator
     public function estimate(ModelRequest $request): Money
     {
         $price = $this->prices->priceOf($request->model) ?? throw UnpricedModelException::for($request->model);
+
+        return $price->costOf(new TokenUsage($this->inputTokens($request), $request->maxOutputTokens));
+    }
+
+    /**
+     * The tokens a request sends, counted on the generous side.
+     */
+    public function inputTokens(ModelRequest $request): int
+    {
         $prompt = [$request->instructions, $request->messages, $request->tools, $request->outputSchema];
         // Accented and non-Latin text stays as sent: escaped, it would count three times over.
         $bytes = strlen(json_encode($prompt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
-        $input = intdiv($bytes, self::BYTES_PER_TOKEN) + self::TOKENS_PER_ENTRY * (1 + count($request->messages) + count($request->tools));
 
-        return $price->costOf(new TokenUsage($input, $request->maxOutputTokens));
+        return intdiv($bytes, self::BYTES_PER_TOKEN) + self::TOKENS_PER_ENTRY * (1 + count($request->messages) + count($request->tools));
     }
 }
