@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\AgentNotFoundException;
+use Pollora\Adi\Domain\Exception\DispatchException;
 use Pollora\Adi\Domain\Exception\InvalidRunInputException;
 use Pollora\Adi\Domain\Port\Dispatcher;
 use Pollora\Adi\Domain\Port\RunStore;
@@ -71,7 +72,12 @@ final readonly class StartRun
             return null;
         }
 
-        $this->dispatcher->dispatch($run->id);
+        try {
+            $this->dispatcher->dispatch($run->id);
+        } catch (DispatchException) {
+            // The run is stored: the sweep sends it again. Failing here would make the caller
+            // ask again, and be told the work already has a run.
+        }
 
         return $run;
     }

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Pollora\Adi\Domain\Port;
 
+use DateTimeImmutable;
 use Pollora\Adi\Domain\Run\Run;
+use Pollora\Adi\Domain\Run\RunStatus;
 
 /**
  * Keeps runs.
@@ -32,4 +34,12 @@ interface RunStore
      * @return Run|null The run to carry on with, or null when another process changed it first.
      */
     public function update(Run $run): ?Run;
+
+    /**
+     * The runs in a status that nothing has changed since a moment, longest idle first.
+     * Ids only, so that one run that cannot be read does not hide the others.
+     *
+     * @return list<string>
+     */
+    public function idle(RunStatus $status, DateTimeImmutable $since, int $limit): array;
 }

@@ -4,3 +4,7 @@ parameters:
     level: 8
     paths:
         - src
+    # Action Scheduler has no autoloader: its functions and facade are read from the files.
+    scanFiles:
+        - vendor/woocommerce/action-scheduler/functions.php
+        - vendor/woocommerce/action-scheduler/classes/abstracts/ActionScheduler.php
