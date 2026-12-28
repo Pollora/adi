@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Composer\Autoload\ClassLoader;
 
 /**
  * Bootstrap of the integration suite: loads a real WordPress, once, before the first test.
@@ -34,6 +35,11 @@ if ($wordpressPath === '' || ! is_file($wordpressPath.'/wp-load.php')) {
 // wp-load.php, makes that file's own define() raise "Constant already defined" (a warning, in PHP 8).
 define('WP_USE_THEMES', false);
 
+// The unit suite reads the AI Client from vendor/; here the one of core must answer, with its scoped dependencies.
+foreach (ClassLoader::getRegisteredLoaders() as $loader) {
+    $loader->setPsr4('WordPress\\AiClient\\', []);
+}
+
 require_once $wordpressPath.'/wp-load.php';
 
-unset($autoload, $wordpressPath);
+unset($autoload, $wordpressPath, $loader);

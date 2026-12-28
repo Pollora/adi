@@ -15,12 +15,15 @@ final readonly class Message
     /**
      * @param  list<ToolCall>  $toolCalls
      * @param  list<ToolResult>  $toolResults
+     * @param  array<array-key, mixed>|null  $providerState  What the answering model needs back unchanged.
      */
     private function __construct(
         public MessageRole $role,
         public string $text = '',
         public array $toolCalls = [],
         public array $toolResults = [],
+        public ?array $providerState = null,
+        public ?ModelRef $providerStateOf = null,
     ) {}
 
     /**
@@ -37,6 +40,17 @@ final readonly class Message
     public static function model(string $text, ToolCall ...$calls): self
     {
         return new self(MessageRole::Model, $text, toolCalls: array_values($calls));
+    }
+
+    /**
+     * Keep the answer of a model as its provider wrote it, such as signed reasoning
+     * that the next call must send back. It only means something to that model.
+     *
+     * @param  array<array-key, mixed>  $state
+     */
+    public function withProviderState(ModelRef $model, array $state): self
+    {
+        return new self($this->role, $this->text, $this->toolCalls, $this->toolResults, $state, $model);
     }
 
     /**
