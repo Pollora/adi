@@ -327,3 +327,16 @@ it('fails a run whose answer does not have the structure', function (): void {
         ->and($run->reason)->toBe('The answer does not have the expected structure: it is not JSON.')
         ->and($run->cost->micros)->toBeGreaterThan(0);
 });
+
+it('checks the structure of the final answer only, after the tools', function (): void {
+    ($this->agent)(fn (AgentBuilder $agent) => $agent->output(Link::class));
+    $this->doubles->answers = [
+        new ModelResponse(new ModelRef('one', 'first'), '', new TokenUsage(10, 5), [new ToolCall('1', 'site/read')]),
+        new ModelResponse(new ModelRef('one', 'first'), '{"url":"/a","post":1}', new TokenUsage(10, 5)),
+    ];
+
+    expect(($this->execute)()->status)->toBe(RunStatus::Completed)
+        ->and($this->doubles->requests)->toHaveCount(2)
+        ->and($this->doubles->requests[0]->outputSchema)->not->toBeNull()
+        ->and($this->doubles->requests[1]->outputSchema)->toBe($this->doubles->requests[0]->outputSchema);
+});

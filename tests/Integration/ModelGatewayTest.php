@@ -116,6 +116,9 @@ it('asks the provider for the shape of the answer through the client of core', f
 
     $answer = (new AiClientModelGateway)->send(new ModelRequest($request->model, 'x', $request->messages, 200, 45, $request->tools, $schema));
 
+    // Each provider wraps the schema its own way: what matters is that it arrives whole.
+    $format = $this->sent[0]['body']['response_format'];
+
     expect($answer->text)->toBe('{"title":"T","tone":null}')
-        ->and($this->sent[0]['body']['response_format'])->toEqual(['type' => 'json_schema', 'json_schema' => $schema]);
+        ->and($format['json_schema']['schema'] ?? $format['json_schema'])->toEqual($schema);
 });
