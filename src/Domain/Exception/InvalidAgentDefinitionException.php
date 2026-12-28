@@ -69,6 +69,14 @@ final class InvalidAgentDefinitionException extends InvalidArgumentException
     }
 
     /**
+     * A structured answer is made of scalars, backed enums, objects and typed lists.
+     */
+    public static function unsupportedOutput(string $place, string $why): self
+    {
+        return new self(sprintf('%s cannot describe an answer: it %s.', $place, $why));
+    }
+
+    /**
      * Every trigger but the manual one points at a hook, a schedule, a command or a mission.
      */
     public static function unnamedTrigger(TriggerType $type): self

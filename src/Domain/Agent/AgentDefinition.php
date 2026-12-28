@@ -21,13 +21,16 @@ final readonly class AgentDefinition
 
     public string $label;
 
+    /** The shape the answer must have, or null for free text. */
+    public ?OutputSchema $outputSchema;
+
     /**
      * @param  string  $id  Lowercase words separated by dashes, unique on the site.
      * @param  list<string>  $abilities  The only abilities the agent may call.
      * @param  string  $label  Name shown to people; the id when left empty.
      * @param  list<Trigger>  $triggers
      * @param  list<AdminField>  $adminEditable
-     * @param  string|null  $output  Class whose properties describe the answer, or null for free text.
+     * @param  class-string|null  $output  Class whose properties describe the answer, or null for free text.
      *
      * @throws InvalidAgentDefinitionException When the agent could not run safely as declared.
      */
@@ -65,6 +68,7 @@ final readonly class AgentDefinition
         }
 
         $this->label = trim($label) === '' ? $id : $label;
+        $this->outputSchema = $output === null ? null : OutputSchema::of($output);
     }
 
     /**
