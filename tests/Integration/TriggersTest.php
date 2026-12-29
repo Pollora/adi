@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Pollora\Adi\AgentBuilder;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\StartRun;
+use Pollora\Adi\Attributes\Agent;
+use Pollora\Adi\BaseAgent;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
 use Pollora\Adi\Infrastructure\WordPress\RunCommand;
@@ -64,6 +66,20 @@ afterEach(function (): void {
     WP_CLI::$said = [];
 });
 
+#[Agent('it-unreadable')]
+final class UnreadableTriggersAgent extends BaseAgent
+{
+    public function instructions(): string
+    {
+        return 'Work.';
+    }
+
+    public function configure(AgentBuilder $agent): void
+    {
+        throw new RuntimeException('secret of the site');
+    }
+}
+
 function adi(string $id): AgentBuilder
 {
     return (new AgentBuilder($id))->instructions('Work.');
@@ -113,12 +129,12 @@ it('tells the run which objects the hook was about, never their secrets', functi
     $user = get_userdata(1);
     $post = get_post(wp_insert_post(['post_title' => 'Private title', 'post_status' => 'publish']));
 
-    do_action($this->hook, $post, $user, 'publish', 'someone@example.com', ['user_pass' => 'hunter2'], 7);
+    do_action($this->hook, $post, $user, 'publish', 'someone@example.com', ['user_pass' => 'hunter2'], 7, 'hunter2', 'k9Qf3LmZ82xTaPw0bVnE', 'category');
 
     $inputs = queuedRuns($this->agent)[0]['inputs'];
     expect(json_decode($inputs, true)['arguments'])->toBe([
-        ['type' => 'post', 'id' => $post->ID], ['type' => 'user', 'id' => 1], 'publish', ['type' => 'text'], ['type' => 'list'], 7,
-    ])->and($inputs)->not->toContain($user->user_pass)->not->toContain('hunter2')->not->toContain('Private title');
+        ['type' => 'post', 'id' => $post->ID], ['type' => 'user', 'id' => 1], 'publish', ['type' => 'text'], ['type' => 'list'], 7, ['type' => 'text'], ['type' => 'text'], 'category',
+    ])->and($inputs)->not->toContain($user->user_pass)->not->toContain('hunter2')->not->toContain('k9Qf3LmZ82xTaPw0bVnE')->not->toContain('Private title');
 });
 
 it('starts only on the value asked for, and not on a post WordPress prepares', function (): void {
@@ -161,6 +177,35 @@ it('lets the request go on when an agent is stopped or broken, and binds the oth
     (new WpdbKillSwitch($wpdb))->resume($this->agent);
     do_action($this->hook);
     expect(queuedRuns($this->agent))->toHaveCount(1);
+});
+
+it('binds the other agents when the class of one cannot be read', function (): void {
+    $this->agents->addClass(UnreadableTriggersAgent::class);
+    $this->agents->add(adi($this->agent)->on(Trigger::action($this->hook)));
+    $log = tempnam(sys_get_temp_dir(), 'adi');
+    $previous = ini_set('error_log', $log);
+
+    bindTriggers($this);
+    do_action($this->hook);
+    ini_set('error_log', (string) $previous);
+
+    expect(queuedRuns($this->agent))->toHaveCount(1)
+        ->and(file_get_contents($log))->toContain('it-unreadable')->not->toContain('secret of the site');
+    unlink($log);
+});
+
+it('lets the request go on when two agents have the same id', function (): void {
+    $this->agents->add(adi($this->agent)->on(Trigger::action($this->hook)));
+    $this->agents->add(adi($this->agent));
+    $log = tempnam(sys_get_temp_dir(), 'adi');
+    $previous = ini_set('error_log', $log);
+
+    bindTriggers($this);
+    do_action($this->hook);
+    ini_set('error_log', (string) $previous);
+
+    expect(queuedRuns($this->agent))->toBeEmpty()->and(file_get_contents($log))->toContain('DuplicateAgentException');
+    unlink($log);
 });
 
 it('does not bind an agent to an action that hands over a credential', function (): void {

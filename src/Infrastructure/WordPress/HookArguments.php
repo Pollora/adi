@@ -13,24 +13,23 @@ use WP_User;
  * What a run is told of the arguments of a hook.
  *
  * A trigger says what happened; what it happened to is read by an ability, which
- * checks rights. Only numbers, booleans, short identifiers and the type and id of
- * WordPress objects are kept, so that no password, hash, address or content of a
- * hook reaches the model or the tables of adi.
+ * checks rights. Nothing tells a password or a key from any other string, so no
+ * string is kept unless the site itself defines it: the name of a post status, a
+ * post type or a taxonomy, or the value the trigger waits for. Numbers, booleans
+ * and the type and id of WordPress objects are kept too.
  *
  * @internal
  */
 final class HookArguments
 {
-    /** A status, a slug, a meta key: no space and no `@`. */
-    private const string IDENTIFIER = '/^[A-Za-z0-9_\-.:\/]{1,64}\z/';
-
     /**
      * @param  array<array-key, mixed>  $arguments
+     * @param  string  $expected  A value the agent declared, so already known to it.
      * @return list<mixed>
      */
-    public static function capture(array $arguments): array
+    public static function capture(array $arguments, string $expected = ''): array
     {
-        return array_values(array_map(self::one(...), $arguments));
+        return array_values(array_map(static fn (mixed $argument): mixed => self::one($argument, $expected), $arguments));
     }
 
     /**
@@ -51,15 +50,23 @@ final class HookArguments
         return '';
     }
 
-    private static function one(mixed $argument): mixed
+    private static function one(mixed $argument, string $expected): mixed
     {
         return match (true) {
             is_int($argument), is_bool($argument), $argument === null => $argument,
             is_float($argument) => is_finite($argument) ? $argument : null,
-            is_string($argument) => preg_match(self::IDENTIFIER, $argument) === 1 ? $argument : ['type' => 'text'],
+            is_string($argument) => self::isDefined($argument, $expected) ? $argument : ['type' => 'text'],
             is_array($argument) => ['type' => 'list'],
             default => self::reference($argument) ?? ['type' => 'object'],
         };
+    }
+
+    private static function isDefined(string $argument, string $expected): bool
+    {
+        return ($expected !== '' && $argument === $expected)
+            || get_post_status_object($argument) !== null
+            || post_type_exists($argument)
+            || taxonomy_exists($argument);
     }
 
     /**

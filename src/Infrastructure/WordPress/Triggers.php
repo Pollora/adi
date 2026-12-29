@@ -139,7 +139,7 @@ final class Triggers
             $this->start(
                 $agent,
                 Trigger::action($trigger->name),
-                ['hook' => $trigger->name, 'arguments' => HookArguments::capture($arguments)],
+                ['hook' => $trigger->name, 'arguments' => HookArguments::capture($arguments, $trigger->when)],
                 HookArguments::object($arguments),
                 $this->request,
             );
