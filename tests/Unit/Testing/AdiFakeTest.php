@@ -167,6 +167,22 @@ it('fails each assertion that does not hold', function (Closure $assertion): voi
     'budget too high' => [fn () => Adi::assertBudgetReserved(lessThan: 0.000001)],
 ]);
 
+it('takes a declared id for an agent, even when PHP has a class of that name', function (): void {
+    Adi::agent('generator')->instructions('Write.');
+    Adi::fake([FakeResponse::text('Done.')]);
+
+    expect(Adi::run('generator')->status)->toBe(RunStatus::Completed)
+        ->and(fn () => Adi::assertRequestedApproval('generator'))->toThrow(AssertionFailedError::class);
+});
+
+it('counts a call that cost more than was set aside for it', function (): void {
+    Adi::agent('brief')->instructions('Hi.');
+    Adi::fake([FakeResponse::text('Done.')], new ModelPrice(Money::of(1000), Money::zero()));
+    Adi::run('brief');
+
+    expect(fn () => Adi::assertBudgetReserved(lessThan: 0.5))->toThrow(AssertionFailedError::class, 'committed');
+});
+
 it('runs nothing outside a fake', function (): void {
     Adi::useRegistry(new AgentRegistry);
 

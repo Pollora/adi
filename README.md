@@ -177,7 +177,7 @@ it('writes a title, and asks before deleting the draft it replaces', function ()
 - **Assertions:** `assertAbilityCalled` and `assertAbilityNotCalled` look at the calls that would really have acted, so not at refused or dry-run ones. `assertNothingWritten` counts an ability of unknown effect as a write. `assertRequestedApproval` takes the id or the class of an agent. `assertBudgetReserved` checks the most a run had committed at once, spent and set aside, at 3 in and 15 out per million tokens unless you give `Adi::fake()` another price.
 - **Decisions:** `$adi->approve($run)` and `$adi->refuse($run)` carry the run on.
 
-Only `Adi::run()` goes through the fake: a `StartRun` or a `RunScheduler` your code wires keeps its own adapters. Call `Adi::useRegistry(null)` between tests that declare agents.
+Only `Adi::run()` goes through the fake: a `StartRun` or a `RunScheduler` your code wires keeps its own adapters. No right is checked, neither of the agent nor of who asks, and no input schema: a passing test does not show that the site would allow the call. Call `Adi::useRegistry(null)` between tests that declare agents.
 
 ## Packages
 

@@ -40,7 +40,7 @@ final class InMemoryBudgetLedger implements BudgetLedger
 
         $reservation = new Reservation('fake-'.count($this->reservations), $run->id, $amount);
         $this->reservations[$reservation->id] = ['reservation' => $reservation, 'agent' => $run->agentId, 'held' => true];
-        $this->peaks[$run->id] = max($this->peaks[$run->id] ?? 0, ($this->runs[$run->id] ?? 0) + $this->held('run', $run->id));
+        $this->measure($run->id);
 
         return $reservation;
     }
@@ -52,6 +52,8 @@ final class InMemoryBudgetLedger implements BudgetLedger
         $this->agents[$agent] = ($this->agents[$agent] ?? 0) + $cost->micros;
         // What is booked is no longer only set aside.
         $this->reservations[$reservation->id]['held'] = false;
+        // A call may cost more than was set aside for it.
+        $this->measure($reservation->runId);
     }
 
     public function release(Reservation $reservation): void
@@ -68,6 +70,11 @@ final class InMemoryBudgetLedger implements BudgetLedger
     public function peaks(): array
     {
         return array_map(Money::micros(...), $this->peaks);
+    }
+
+    private function measure(string $runId): void
+    {
+        $this->peaks[$runId] = max($this->peaks[$runId] ?? 0, ($this->runs[$runId] ?? 0) + $this->held('run', $runId));
     }
 
     private function held(string $level, string $key): int

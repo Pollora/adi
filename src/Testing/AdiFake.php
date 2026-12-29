@@ -83,6 +83,9 @@ final class AdiFake
     /**
      * Run an agent to its end, or until it waits for an approval.
      *
+     * No right is checked, neither of the agent nor of who asks, and no input
+     * schema: a passing test does not show that the site would allow the call.
+     *
      * @param  string  $agent  Its id, or its class.
      * @param  array<array-key, mixed>  $inputs
      *
@@ -249,7 +252,8 @@ final class AdiFake
      */
     private function id(string $agent): string
     {
-        if (! class_exists($agent)) {
+        // A declared id first: class names ignore case, and "generator" is also a class of PHP.
+        if ($this->agents->has($agent) || ! class_exists($agent)) {
             return $agent;
         }
 
