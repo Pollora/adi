@@ -6,8 +6,10 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Exception\RunStoreException;
 use Pollora\Adi\Domain\Port\ChangeContent;
+use Pollora\Adi\Domain\Port\PendingContent;
 use Pollora\Adi\Domain\Port\RunContent;
 use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunEventType;
@@ -20,7 +22,7 @@ use wpdb;
  * Each table is marked on its own, so that what a worker wrote late, after its
  * run was cancelled, is found by a later purge.
  */
-final class WpdbRunContent implements ChangeContent, RunContent
+final class WpdbRunContent implements ChangeContent, PendingContent, RunContent
 {
     private readonly RunSchema $schema;
 
@@ -61,10 +63,10 @@ final class WpdbRunContent implements ChangeContent, RunContent
     {
         $before = $endedBefore->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $ids = $this->ids((string) $this->database->prepare(
-            'SELECT c.id FROM %i c INNER JOIN %i r ON r.id = c.run_id WHERE c.redacted = 0 AND r.status IN (%s, %s, %s, %s, %s) AND r.changed_at <= %s LIMIT %d',
+            'SELECT c.id FROM %i c INNER JOIN %i r ON r.id = c.run_id WHERE c.redacted = 0 AND c.status <> %s AND r.status IN (%s, %s, %s, %s, %s) AND r.changed_at <= %s LIMIT %d',
             $this->schema->changesets(),
             $this->schema->runs(),
-            ...[...$this->ended(), $before, $limit],
+            ...[ChangeStatus::Pending->value, ...$this->ended(), $before, $limit],
         ));
 
         foreach ($ids as $id) {
@@ -72,6 +74,28 @@ final class WpdbRunContent implements ChangeContent, RunContent
         }
 
         return count($ids) >= $limit;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * Status and content go in one statement: a change left pending without its arguments
+     * could one day run an ability on its defaults.
+     *
+     * @throws RunStoreException
+     */
+    public function discardPending(DateTimeImmutable $proposedBefore, int $limit): bool
+    {
+        $discarded = $this->write((string) $this->database->prepare(
+            "UPDATE %i SET status = %s, arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE status = %s AND created_at <= %s ORDER BY id LIMIT %d",
+            $this->schema->changesets(),
+            ChangeStatus::Discarded->value,
+            ChangeStatus::Pending->value,
+            $proposedBefore->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
+            $limit,
+        ));
+
+        return $discarded >= $limit;
     }
 
     private function eraseRuns(string $before, int $limit): int

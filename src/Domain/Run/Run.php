@@ -21,6 +21,8 @@ final readonly class Run
      * @param  array<array-key, mixed>  $inputs
      * @param  int|null  $initiatedBy  The user who asked for the run, whose rights then bound it.
      * @param  int  $revision  Which stored version of the run this was read from.
+     * @param  bool  $dryRun  Whether it writes nothing, and only proposes its changes. Set when
+     *                        queued, for good.
      */
     private function __construct(
         public string $id,
@@ -36,6 +38,7 @@ final readonly class Run
         public DateTimeImmutable $changedAt,
         public ?string $reason,
         public int $revision = 0,
+        public bool $dryRun = false,
     ) {}
 
     /**
@@ -49,8 +52,9 @@ final readonly class Run
         DateTimeImmutable $at,
         array $inputs = [],
         ?int $initiatedBy = null,
+        bool $dryRun = false,
     ): self {
-        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, RunStatus::Queued, Money::zero(), 0, $at, $at, null);
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, RunStatus::Queued, Money::zero(), 0, $at, $at, null, 0, $dryRun);
     }
 
     /**
@@ -72,8 +76,9 @@ final readonly class Run
         DateTimeImmutable $changedAt,
         ?string $reason,
         int $revision = 0,
+        bool $dryRun = false,
     ): self {
-        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason, $revision);
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason, $revision, $dryRun);
     }
 
     /**
@@ -81,7 +86,7 @@ final readonly class Run
      */
     public function atRevision(int $revision): self
     {
-        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $this->status, $this->cost, $this->steps, $this->queuedAt, $this->changedAt, $this->reason, $revision);
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $this->status, $this->cost, $this->steps, $this->queuedAt, $this->changedAt, $this->reason, $revision, $this->dryRun);
     }
 
     /**
@@ -132,6 +137,6 @@ final readonly class Run
      */
     private function with(RunStatus $status, Money $cost, int $steps, DateTimeImmutable $at, ?string $reason): self
     {
-        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason, $this->revision);
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason, $this->revision, $this->dryRun);
     }
 }

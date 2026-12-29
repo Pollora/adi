@@ -20,12 +20,14 @@ final readonly class Retention
      *                          content, and what the run needed is erased as soon as it ended.
      * @param  int  $changesetDays  Days the changesets are kept after a run ended. A redacted
      *                              site keeps them no longer than the rest, and cannot undo.
+     * @param  int  $pendingDays  Days what a dry run proposed can be applied, on a redacted
+     *                            site too: its content is kept that long.
      *
-     * @throws InvalidArgumentException When the days are negative.
+     * @throws InvalidArgumentException When a duration is negative, or the last one is 0.
      */
-    public function __construct(public int $days = 30, public bool $redacted = false, public int $changesetDays = 90)
+    public function __construct(public int $days = 30, public bool $redacted = false, public int $changesetDays = 90, public int $pendingDays = 7)
     {
-        if ($days < 0 || $changesetDays < 0) {
+        if ($days < 0 || $changesetDays < 0 || $pendingDays < 1) {
             throw new InvalidArgumentException('A retention cannot be negative.');
         }
     }
@@ -44,5 +46,13 @@ final readonly class Retention
     public function changesetCutoff(DateTimeImmutable $now): DateTimeImmutable
     {
         return $this->redacted ? $now : $now->modify("-{$this->changesetDays} days");
+    }
+
+    /**
+     * Changes proposed up to this moment can no longer be applied.
+     */
+    public function pendingCutoff(DateTimeImmutable $now): DateTimeImmutable
+    {
+        return $now->modify("-{$this->pendingDays} days");
     }
 }

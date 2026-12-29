@@ -10,7 +10,9 @@ use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
 use Pollora\Adi\Domain\Port\ChangesetStore;
+use Pollora\Adi\Domain\Port\PendingChangesets;
 use Pollora\Adi\Domain\Port\PublicationCheck;
+use Pollora\Adi\Domain\Port\Simulation;
 use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Tool\ToolCall;
@@ -55,11 +57,16 @@ use WP_User;
  * A write without the first three cannot be undone, always waits for a person, and
  * is written down with nothing of what it changed. Without `restore`, it waits for
  * a person too, and its changes are written down as final.
+ *
+ * A dry run only calls preview(), and keeps what it says as pending changes. A write
+ * that could not be undone is not proposed.
  */
-final class AbilityToolGateway implements PublicationCheck, ToolGateway
+final class AbilityToolGateway implements PublicationCheck, Simulation, ToolGateway
 {
     /** Statuses a visitor never sees. Any other one, known or not, is taken for a publication. */
     private const array HIDDEN_STATUSES = ['', 'auto-draft', 'draft', 'inherit', 'pending', 'trash'];
+
+    private const string NOT_SIMULABLE = 'This call cannot be simulated, since it could not be undone. Nothing was done.';
 
     /**
      * @param  int  $maxResultBytes  Longer results are cut before going back to the model, which pays for every byte.
@@ -106,37 +113,26 @@ final class AbilityToolGateway implements PublicationCheck, ToolGateway
      */
     public function execute(ToolCall $call, Run $run): ToolResult
     {
-        // The caller checks this too. A tool that writes to a site is worth asking twice.
-        if (! $this->agents->has($run->agentId) || ! $this->agents->get($run->agentId)->mayUse($call->ability)) {
-            return ToolResult::failure($call, 'This agent may not use this ability.');
-        }
+        return $this->guarded($call, $run, function (WP_Ability $ability, mixed $input) use ($call, $run): ToolResult {
+            $effect = $this->effectOf((array) ($ability->get_meta()['annotations'] ?? []));
 
-        if (! $call->readable) {
-            return ToolResult::failure($call, 'The arguments of this call could not be read.');
-        }
+            return match (true) {
+                $effect === ToolEffect::Reads => $this->result($call, $ability->execute($input)),
+                $this->previews($ability) => $this->recorded($ability, $call, $run, $input, $effect),
+                default => $this->unforeseen($ability, $call, $run, $input),
+            };
+        });
+    }
 
-        $ability = wp_has_ability($call->ability) ? wp_get_ability($call->ability) : null;
-
-        if (! $ability instanceof WP_Ability) {
-            return ToolResult::failure($call, 'This ability is not available on this site.');
-        }
-
-        try {
-            return $this->asAgent($ability, $call, $run, function (mixed $input) use ($ability, $call, $run): ToolResult {
-                $effect = $this->effectOf((array) ($ability->get_meta()['annotations'] ?? []));
-
-                return match (true) {
-                    $effect === ToolEffect::Reads => $this->result($call, $ability->execute($input)),
-                    $this->previews($ability) => $this->recorded($ability, $call, $run, $input, $effect),
-                    default => $this->unforeseen($ability, $call, $run, $input),
-                };
-            }) ?? ToolResult::failure($call, 'The person who asked for this run is not allowed to do this.');
-        } catch (AgentAccountException) {
-            return ToolResult::failure($call, 'This site has no user to run the ability as.');
-        } catch (Throwable) {
-            // The message may hold a query, a path or a key: none of it goes to the model.
-            return ToolResult::failure($call, 'The ability stopped on an error.');
-        }
+    /**
+     * {@inheritDoc}
+     *
+     * Each call is read against the site as it is, not as the calls proposed before it
+     * would leave it: one that touches what another already changes is refused.
+     */
+    public function simulate(ToolCall $call, Run $run): ToolResult
+    {
+        return $this->guarded($call, $run, fn (WP_Ability $ability, mixed $input): ToolResult => $this->proposed($ability, $call, $run, $input));
     }
 
     /**
@@ -168,6 +164,39 @@ final class AbilityToolGateway implements PublicationCheck, ToolGateway
             return false;
         } catch (Throwable) {
             return true;
+        }
+    }
+
+    /**
+     * Do the work of a call, once it may be done, as the agent user.
+     *
+     * @param  Closure(WP_Ability, mixed): ToolResult  $work
+     */
+    private function guarded(ToolCall $call, Run $run, Closure $work): ToolResult
+    {
+        // The caller checks this too. A tool that writes to a site is worth asking twice.
+        if (! $this->agents->has($run->agentId) || ! $this->agents->get($run->agentId)->mayUse($call->ability)) {
+            return ToolResult::failure($call, 'This agent may not use this ability.');
+        }
+
+        if (! $call->readable) {
+            return ToolResult::failure($call, 'The arguments of this call could not be read.');
+        }
+
+        $ability = wp_has_ability($call->ability) ? wp_get_ability($call->ability) : null;
+
+        if (! $ability instanceof WP_Ability) {
+            return ToolResult::failure($call, 'This ability is not available on this site.');
+        }
+
+        try {
+            return $this->asAgent($ability, $call, $run, static fn (mixed $input): ToolResult => $work($ability, $input))
+                ?? ToolResult::failure($call, 'The person who asked for this run is not allowed to do this.');
+        } catch (AgentAccountException) {
+            return ToolResult::failure($call, 'This site has no user to run the ability as.');
+        } catch (Throwable) {
+            // The message may hold a query, a path or a key: none of it goes to the model.
+            return ToolResult::failure($call, 'The ability stopped on an error.');
         }
     }
 
@@ -272,6 +301,94 @@ final class AbilityToolGateway implements PublicationCheck, ToolGateway
         $this->completed($store, $id, $result instanceof WP_Error ? ChangeStatus::Failed : ChangeStatus::Applied);
 
         return $this->result($call, $result);
+    }
+
+    /**
+     * Keep what a call would change as pending, all of it or none.
+     */
+    private function proposed(WP_Ability $ability, ToolCall $call, Run $run, mixed $input): ToolResult
+    {
+        if (! $this->previews($ability) || ! $this->restores($ability)) {
+            return ToolResult::failure($call, self::NOT_SIMULABLE);
+        }
+
+        $store = $this->changesetStore();
+
+        if (! $store instanceof PendingChangesets) {
+            return ToolResult::failure($call, 'This site cannot keep what a simulation proposes. Nothing was done.');
+        }
+
+        $changes = $this->plan($ability, $input);
+
+        if ($changes instanceof WP_Error) {
+            return $this->result($call, $changes);
+        }
+
+        if (is_string($changes)) {
+            return ToolResult::failure($call, $changes);
+        }
+
+        if ($changes === null) {
+            return ToolResult::failure($call, 'The ability could not say what it would change. Nothing was done.');
+        }
+
+        if (array_filter($changes, static fn (Change $change): bool => ! $change->reversible) !== []) {
+            return ToolResult::failure($call, self::NOT_SIMULABLE);
+        }
+
+        if ($this->overlaps($store, $run->id, $changes)) {
+            return ToolResult::failure($call, 'An earlier call of this simulation already changes this, and it is not written yet. Make both changes in one call, or leave this one out.');
+        }
+
+        $proposed = [];
+
+        try {
+            foreach ($changes as $rank => $change) {
+                $proposed[] = $store->propose($run->id, $call, $rank, $change);
+            }
+        } catch (Throwable $error) {
+            // Half a call must not be left to apply.
+            $store->discard($proposed);
+
+            throw $error;
+        }
+
+        $content = ['dry_run' => true, 'done' => false, 'proposed' => true];
+
+        if (array_filter($changes, static fn (Change $change): bool => $change->objectId === null) !== []) {
+            $content['note'] = 'Nothing was created: there is no id to use in another call.';
+        }
+
+        return ToolResult::success($call, $content);
+    }
+
+    /**
+     * Whether a pending change of the run already touches a field one of these does.
+     *
+     * @param  list<Change>  $changes
+     */
+    private function overlaps(ChangesetStore $store, string $runId, array $changes): bool
+    {
+        foreach ($store->of($runId) as $recorded) {
+            $pending = $recorded->change;
+
+            if ($recorded->status !== ChangeStatus::Pending || ! $pending instanceof Change || $pending->objectId === null) {
+                continue;
+            }
+
+            foreach ($changes as $change) {
+                if ($change->type !== $pending->type || $change->objectId !== $pending->objectId) {
+                    continue;
+                }
+
+                // A removal, on either side, touches every field.
+                if ($change->after === null || $pending->after === null || array_intersect_key($change->after, $pending->after) !== []) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

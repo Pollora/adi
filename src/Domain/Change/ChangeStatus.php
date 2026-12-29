@@ -9,6 +9,12 @@ namespace Pollora\Adi\Domain\Change;
  */
 enum ChangeStatus: string
 {
+    /** Proposed by a dry run: nothing was written. */
+    case Pending = 'pending';
+
+    /** Proposed, and no longer to be applied. Its content is erased. */
+    case Discarded = 'discarded';
+
     /** Written down, then the ability was called. Left so, nobody knows what happened. */
     case Applying = 'applying';
 

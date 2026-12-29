@@ -23,14 +23,15 @@ final readonly class IdempotencyKey
      * @param  array<array-key, mixed>  $inputs  Order of the keys does not matter, order of a list does.
      * @param  string  $occurrence  Tells apart two legitimate runs that are otherwise identical. A
      *                              schedule passes its due date, or its second run would be a duplicate.
+     * @param  bool  $dryRun  A simulation is other work than the real run, which it must not block.
      *
      * @throws InvalidRunInputException When the inputs cannot be written as JSON.
      */
-    public static function for(string $agentId, Trigger $trigger, string $object = '', array $inputs = [], string $occurrence = ''): self
+    public static function for(string $agentId, Trigger $trigger, string $object = '', array $inputs = [], string $occurrence = '', bool $dryRun = false): self
     {
         try {
             $payload = json_encode(
-                [$agentId, $trigger->type->value, $trigger->name, $object, self::sorted($inputs), $occurrence],
+                [$agentId, $trigger->type->value, $trigger->name, $object, self::sorted($inputs), $occurrence, ...($dryRun ? ['dry_run'] : [])],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
             );
         } catch (JsonException $exception) {
