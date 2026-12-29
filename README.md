@@ -143,7 +143,7 @@ $decide->refuse($approvalId, get_current_user_id(), 'Keep that page.');
 
 adi does not check who may decide: do it before calling, and pass the id of the user who is asking. It only refuses a user that does not exist or runs an agent. The first decision on a call stands. One refusal cancels the run, and none of the calls it waited for is made. Once all are approved, the run is sent back to a worker, which makes exactly those calls: the rights of the agent and of who started the run, the kill switch and the budget are read again. If the agent came to require more approvals in the meantime, the run waits again. Who decided, when and with what comment is kept, and an approval names its author as editorial owner of the change. Requests do not expire.
 
-`SweepRuns` takes the same `SettleRun`, to send again an approved run that was lost or found its agent full.
+`SweepRuns` takes the same `SettleRun`, to send again an approved run that was lost or found its agent full: one approved in the very instant it stopped may wait for that sweep, up to ten minutes.
 
 ## Packages
 

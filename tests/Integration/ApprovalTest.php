@@ -91,6 +91,7 @@ it('keeps the request, then the decision, and carries the run to its end', funct
     expect($this->runs->find($this->run)?->reason)->toBeNull()
         ->and($this->runs->find($this->run)?->status)->toBe(RunStatus::Completed)
         ->and(file_get_contents($this->log))->toBe("ran\n")
+        ->and($this->approvals->forRun($this->run))->toHaveCount(1)
         ->and($kept?->approved)->toBeTrue()
         ->and($kept?->decidedBy)->toBe($this->person)
         ->and($kept?->editorialOwner)->toBe($this->person)

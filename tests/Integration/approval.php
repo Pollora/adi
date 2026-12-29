@@ -51,7 +51,11 @@ function approvalExecution(string $agent, string $log): ExecuteRun
                 new ModelRef('fake', 'fake-1'),
                 $asked ? 'Done.' : '',
                 new TokenUsage(10, 10),
-                $asked ? [] : [new ToolCall('call-1', 'site/delete', ['id' => 7, 'title' => 'Crème / "brûlée"', 'ratio' => 1.0, 'tags' => []])],
+                $asked ? [] : [
+                    new ToolCall('call-1', 'site/delete', ['id' => 7, 'title' => 'Crème / "brûlée"', 'ratio' => 1.0, 'tags' => []]),
+                    // Nobody is asked about it: read back from the database, it must still not run.
+                    new ToolCall('call-2', 'site/delete', [], false),
+                ],
             );
         }
     };
