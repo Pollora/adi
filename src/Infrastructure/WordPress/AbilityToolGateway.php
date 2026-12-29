@@ -10,6 +10,7 @@ use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
 use Pollora\Adi\Domain\Port\ChangesetStore;
+use Pollora\Adi\Domain\Port\PublicationCheck;
 use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Tool\ToolCall;
@@ -48,12 +49,18 @@ use WP_User;
  * A class that has `restore` without always being able to use it says so through
  * `restorable(): bool`, as that of pollora/abilities does.
  *
+ * A change whose `after` holds a `post_status` or a `status` a visitor could see
+ * publishes, and waits for a person.
+ *
  * A write without the first three cannot be undone, always waits for a person, and
  * is written down with nothing of what it changed. Without `restore`, it waits for
  * a person too, and its changes are written down as final.
  */
-final class AbilityToolGateway implements ToolGateway
+final class AbilityToolGateway implements PublicationCheck, ToolGateway
 {
+    /** Statuses a visitor never sees. Any other one, known or not, is taken for a publication. */
+    private const array HIDDEN_STATUSES = ['', 'auto-draft', 'draft', 'inherit', 'pending', 'trash'];
+
     /**
      * @param  int  $maxResultBytes  Longer results are cut before going back to the model, which pays for every byte.
      */
@@ -114,6 +121,80 @@ final class AbilityToolGateway implements ToolGateway
             return ToolResult::failure($call, 'This ability is not available on this site.');
         }
 
+        try {
+            return $this->asAgent($ability, $call, $run, function (mixed $input) use ($ability, $call, $run): ToolResult {
+                $effect = $this->effectOf((array) ($ability->get_meta()['annotations'] ?? []));
+
+                return match (true) {
+                    $effect === ToolEffect::Reads => $this->result($call, $ability->execute($input)),
+                    $this->previews($ability) => $this->recorded($ability, $call, $run, $input, $effect),
+                    default => $this->unforeseen($ability, $call, $run, $input),
+                };
+            }) ?? ToolResult::failure($call, 'The person who asked for this run is not allowed to do this.');
+        } catch (AgentAccountException) {
+            return ToolResult::failure($call, 'This site has no user to run the ability as.');
+        } catch (Throwable) {
+            // The message may hold a query, a path or a key: none of it goes to the model.
+            return ToolResult::failure($call, 'The ability stopped on an error.');
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * Read from what preview() says, as the agent user. A call that would be refused
+     * publishes nothing; one without preview() waits for a person anyway.
+     */
+    public function publishes(ToolCall $call, Run $run): bool
+    {
+        if (! $call->readable || ! $this->agents->has($run->agentId) || ! $this->agents->get($run->agentId)->mayUse($call->ability)) {
+            return false;
+        }
+
+        $ability = wp_has_ability($call->ability) ? wp_get_ability($call->ability) : null;
+
+        if (! $ability instanceof WP_Ability || ! $this->previews($ability)) {
+            return false;
+        }
+
+        try {
+            return $this->asAgent($ability, $call, $run, function (mixed $input) use ($ability): bool {
+                $plan = $this->plan($ability, $input);
+
+                // Changes that cannot be read may hide anything.
+                return $plan === null || (is_array($plan) && array_filter($plan, $this->publication(...)) !== []);
+            }) ?? false;
+        } catch (AgentAccountException) {
+            return false;
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    private function publication(Change $change): bool
+    {
+        foreach (['post_status', 'status'] as $field) {
+            if (array_key_exists($field, $change->after ?? []) && ! in_array($change->after[$field], self::HIDDEN_STATUSES, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Do some work on an ability as the agent user, held to the rights of who asked
+     * for the run, then give the request back its user.
+     *
+     * @template T
+     *
+     * @param  Closure(mixed): T  $work  Given the input of the call.
+     * @return T|null Null, the work not done, when who asked may not do this.
+     *
+     * @throws AgentAccountException
+     */
+    private function asAgent(WP_Ability $ability, ToolCall $call, Run $run, Closure $work): mixed
+    {
         // An ability without an input schema refuses any input, even an empty one.
         $input = $call->arguments === [] && $ability->get_input_schema() === [] ? null : $call->arguments;
         $previousUser = get_current_user_id();
@@ -126,7 +207,7 @@ final class AbilityToolGateway implements ToolGateway
                 wp_set_current_user($run->initiatedBy);
 
                 if ($this->permissionOf($ability, $input) !== true) {
-                    return ToolResult::failure($call, 'The person who asked for this run is not allowed to do this.');
+                    return null;
                 }
 
                 $ceiling = $this->ceiling($agentUser, $run->initiatedBy);
@@ -135,18 +216,7 @@ final class AbilityToolGateway implements ToolGateway
 
             wp_set_current_user($agentUser);
 
-            $effect = $this->effectOf((array) ($ability->get_meta()['annotations'] ?? []));
-
-            return match (true) {
-                $effect === ToolEffect::Reads => $this->result($call, $ability->execute($input)),
-                $this->previews($ability) => $this->recorded($ability, $call, $run, $input, $effect),
-                default => $this->unforeseen($ability, $call, $run, $input),
-            };
-        } catch (AgentAccountException) {
-            return ToolResult::failure($call, 'This site has no user to run the ability as.');
-        } catch (Throwable) {
-            // The message may hold a query, a path or a key: none of it goes to the model.
-            return ToolResult::failure($call, 'The ability stopped on an error.');
+            return $work($input);
         } finally {
             if ($ceiling instanceof Closure) {
                 remove_filter('user_has_cap', $ceiling, PHP_INT_MAX);
@@ -226,37 +296,18 @@ final class AbilityToolGateway implements ToolGateway
 
     /**
      * Make a write with its changeset: written down first, then read back.
-     *
-     * preview() passes none of the checks of execute(), so they are made here first.
      */
     private function recorded(WP_Ability $ability, ToolCall $call, Run $run, mixed $input, ToolEffect $effect): ToolResult
     {
-        // Since WordPress 7.2, callbacks expect prepared input.
-        $prepared = version_compare(wp_get_wp_version(), '7.2', '>=') ? $ability->prepare_input($input) : $ability->normalize_input($input);
+        $changes = $this->plan($ability, $input);
 
-        if ($prepared instanceof WP_Error) {
-            return $this->result($call, $prepared);
+        if ($changes instanceof WP_Error) {
+            return $this->result($call, $changes);
         }
 
-        $valid = $ability->validate_input($prepared);
-
-        if ($valid instanceof WP_Error) {
-            return $this->result($call, $valid);
+        if (is_string($changes)) {
+            return ToolResult::failure($call, $changes);
         }
-
-        if ($ability->check_permissions($prepared) !== true) {
-            return ToolResult::failure($call, 'The agent user is not allowed to do this.');
-        }
-
-        $preview = [$ability, 'preview'];
-        assert(is_callable($preview));
-        $planned = $preview($prepared);
-
-        if ($planned instanceof WP_Error) {
-            return $this->result($call, $planned);
-        }
-
-        $changes = $this->changes($planned);
 
         if ($changes === null) {
             return ToolResult::failure($call, 'The ability could not say what it would change, so it was not run.');
@@ -336,6 +387,38 @@ final class AbilityToolGateway implements ToolGateway
                 $this->log($id, $error);
             }
         }
+    }
+
+    /**
+     * What a call would change, after the checks of execute(), which preview() passes none of.
+     *
+     * @return list<Change>|WP_Error|string|null A string says why the call is refused; null,
+     *                                           that the answer of preview() is not what was asked.
+     */
+    private function plan(WP_Ability $ability, mixed $input): array|WP_Error|string|null
+    {
+        // Since WordPress 7.2, callbacks expect prepared input.
+        $prepared = version_compare(wp_get_wp_version(), '7.2', '>=') ? $ability->prepare_input($input) : $ability->normalize_input($input);
+
+        if ($prepared instanceof WP_Error) {
+            return $prepared;
+        }
+
+        $valid = $ability->validate_input($prepared);
+
+        if ($valid instanceof WP_Error) {
+            return $valid;
+        }
+
+        if ($ability->check_permissions($prepared) !== true) {
+            return 'The agent user is not allowed to do this.';
+        }
+
+        $preview = [$ability, 'preview'];
+        assert(is_callable($preview));
+        $planned = $preview($prepared);
+
+        return $planned instanceof WP_Error ? $planned : $this->changes($planned);
     }
 
     /**

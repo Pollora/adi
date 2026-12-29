@@ -27,7 +27,8 @@ final readonly class Policy
      * Whether a human must decide before this tool runs.
      *
      * A destructive tool always asks, so does one that does not say what it does,
-     * and one that writes what cannot be undone. No setting turns this off.
+     * and one that writes what cannot be undone. No setting turns this off. A write
+     * that publishes waits too: only its arguments tell, so PublicationCheck does.
      */
     public function requiresApproval(ToolDefinition $tool): bool
     {

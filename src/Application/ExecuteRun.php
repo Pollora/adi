@@ -27,6 +27,7 @@ use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\ModelGateway;
 use Pollora\Adi\Domain\Port\ModelRouter;
 use Pollora\Adi\Domain\Port\PricingSource;
+use Pollora\Adi\Domain\Port\PublicationCheck;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Port\ToolGateway;
@@ -409,20 +410,13 @@ final readonly class ExecuteRun
             return [];
         }
 
-        $asked = [];
-
-        foreach ($this->approvals->forRun($run->id) as $approval) {
-            if ($approval->position === $position) {
-                $asked[$approval->index] = $approval;
-            }
-        }
-
+        $asked = $this->asked($run->id, $position);
         $waiting = [];
 
         foreach ($calls as $index => $call) {
             $tool = $this->definition($tools, $call->ability);
 
-            if (! $call->readable || ! $tool instanceof ToolDefinition || ! $agent->policy->requiresApproval($tool)) {
+            if (! $call->readable || ! $tool instanceof ToolDefinition) {
                 continue;
             }
 
@@ -432,12 +426,38 @@ final readonly class ExecuteRun
                 throw RunEnded::failed('A call no longer matches what was submitted for approval.');
             }
 
-            if ($approval?->allows($call) !== true) {
+            if ($approval?->allows($call) !== true && ($agent->policy->requiresApproval($tool) || $this->publishes($run, $tool, $call->at($position, $index)))) {
                 $waiting[$index] = $call;
             }
         }
 
         return $waiting;
+    }
+
+    /**
+     * What was asked about the calls of one answer, by their rank.
+     *
+     * @return array<int, Approval>
+     */
+    private function asked(string $runId, int $position): array
+    {
+        $asked = [];
+
+        foreach ($this->approvals->forRun($runId) as $approval) {
+            if ($approval->position === $position) {
+                $asked[$approval->index] = $approval;
+            }
+        }
+
+        return $asked;
+    }
+
+    /**
+     * Only a write is asked about: every other effect is settled by the policy.
+     */
+    private function publishes(Run $run, ToolDefinition $tool, ToolCall $call): bool
+    {
+        return $tool->effect === ToolEffect::Writes && $this->tools instanceof PublicationCheck && $this->tools->publishes($call, $run);
     }
 
     /**
@@ -516,6 +536,7 @@ final readonly class ExecuteRun
     {
         $results = [];
         $unapproved = $this->unapproved($run, $agent, $tools, $calls, $position);
+        $asked = $this->asked($run->id, $position);
 
         foreach ($calls as $index => $call) {
             // Read again each time, so that a cancellation or a stop ends the calls that are left.
@@ -536,6 +557,8 @@ final readonly class ExecuteRun
                 ! $call->readable => ToolResult::failure($call, 'The arguments of this call could not be read.'),
                 ! $tool instanceof ToolDefinition => ToolResult::failure($call, 'This ability is not available to this agent.'),
                 $agent->policy->dryRun && $tool->effect !== ToolEffect::Reads => ToolResult::success($call, ['dry_run' => true, 'done' => false]),
+                // Checked again where it runs: an earlier call of the same answer may have made it possible to publish.
+                ($asked[$index] ?? null)?->allows($call) !== true && $this->publishes($run, $tool, $call->at($position, $index)) => ToolResult::failure($call, 'This call publishes, which a person approves first. It was not run: make it again to ask them.'),
                 default => $this->tools->execute($call->at($position, $index), $run),
             };
 

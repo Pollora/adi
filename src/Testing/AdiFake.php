@@ -74,10 +74,12 @@ final class AdiFake
      * @param  mixed  $result  What the model reads back; a closure is given the arguments and returns it.
      * @param  bool  $reversible  False for a write the site could not undo, one whose ability
      *                            has no preview(): it then waits for a person.
+     * @param  bool|Closure  $publishes  Whether a call publishes, and so waits for a person;
+     *                                   a closure is given the arguments and tells.
      */
-    public function ability(string $ability, ToolEffect $effect, mixed $result = null, bool $reversible = true): self
+    public function ability(string $ability, ToolEffect $effect, mixed $result = null, bool $reversible = true, bool|Closure $publishes = false): self
     {
-        $this->tools->declare($ability, $effect, $result, $reversible);
+        $this->tools->declare($ability, $effect, $result, $reversible, $publishes);
 
         return $this;
     }
