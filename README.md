@@ -216,11 +216,12 @@ public function preview(mixed $input): array|WP_Error; // writes nothing
 public function state(string $type, string $id, array $fields): ?array; // the same fields, as they are now
 
 public function createdId(mixed $result): ?string; // what a creation made
+public function restore(string $type, string $id, ?array $before): true|WP_Error; // needed to undo
 ```
 
 `AbilityToolGateway` calls `preview()` as the agent, after checking the same rights as for the call itself, writes the change down, runs the ability, then keeps the state it reads back, after a failure too. When the change cannot be written down, the ability is not run. A change left `applying` is one whose outcome nobody knows. Keep out of `before` what changes on every save, such as the date of modification.
 
-**A write ability without these methods cannot be undone, and always waits for a person**, whatever the policy. So does a destructive one. Its changeset only says that it was called, and with what. A call that `preview()` marks `reversible: false` is refused when its ability declares that it merely writes: declare it destructive. `WpdbChangesetStore` reads the changes of a run; undoing them and the dry-run diff are not there yet.
+**A write ability without these methods cannot be undone, and always waits for a person**, whatever the policy. So does one without `restore`, or whose `restorable()` says no: its changes are written down as final. So does a destructive one. Its changeset only says that it was called, and with what. A call that `preview()` marks `reversible: false` is refused when its ability declares that it merely writes: declare it destructive. `WpdbChangesetStore` reads the changes of a run; undoing them and the dry-run diff are not there yet.
 
 ## Rights
 

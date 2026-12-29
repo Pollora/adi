@@ -42,8 +42,15 @@ use WP_User;
  *     // The id of what a call created, read from what it answered.
  *     public function createdId(mixed $result): ?string
  *
- * One that writes without them cannot be undone, always waits for a person, and
- * is written down with nothing of what it changed.
+ *     // Put `before` back, or remove the object when it is null. Undoing needs it.
+ *     public function restore(string $type, string $id, ?array $before): true|WP_Error
+ *
+ * A class that has `restore` without always being able to use it says so through
+ * `restorable(): bool`, as that of pollora/abilities does.
+ *
+ * A write without the first three cannot be undone, always waits for a person, and
+ * is written down with nothing of what it changed. Without `restore`, it waits for
+ * a person too, and its changes are written down as final.
  */
 final class AbilityToolGateway implements ToolGateway
 {
@@ -80,7 +87,7 @@ final class AbilityToolGateway implements ToolGateway
                 $ability->get_description(),
                 $ability->get_input_schema(),
                 $effect,
-                reversible: $effect === ToolEffect::Reads || $this->previews($ability),
+                reversible: $effect === ToolEffect::Reads || ($this->previews($ability) && $this->restores($ability)),
             );
         }
 
@@ -169,6 +176,20 @@ final class AbilityToolGateway implements ToolGateway
     }
 
     /**
+     * Whether what it wrote can be put back.
+     */
+    private function restores(WP_Ability $ability): bool
+    {
+        if (! is_callable([$ability, 'restore'])) {
+            return false;
+        }
+
+        $restorable = [$ability, 'restorable'];
+
+        return ! is_callable($restorable) || $restorable() === true;
+    }
+
+    /**
      * Make a write nobody can foresee: all a changeset says is that it was made.
      */
     private function unforeseen(WP_Ability $ability, ToolCall $call, Run $run, mixed $input): ToolResult
@@ -241,8 +262,11 @@ final class AbilityToolGateway implements ToolGateway
             return ToolResult::failure($call, 'The ability could not say what it would change, so it was not run.');
         }
 
-        // It was let through without a person, as a write that can be undone.
-        if ($effect === ToolEffect::Writes && array_filter($changes, static fn (Change $change): bool => ! $change->reversible) !== []) {
+        if (! $this->restores($ability)) {
+            // Announced as final, and approved as such: recorded that way, not refused.
+            $changes = array_map(static fn (Change $change): Change => new Change($change->type, $change->objectId, $change->before, $change->after, false), $changes);
+        } elseif ($effect === ToolEffect::Writes && array_filter($changes, static fn (Change $change): bool => ! $change->reversible) !== []) {
+            // It was let through without a person, as a write that can be undone.
             return ToolResult::failure($call, 'This call cannot be undone, and its ability does not declare itself destructive: it was not run.');
         }
 
