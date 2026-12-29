@@ -16,4 +16,6 @@ enum RunEventType: string
     case ToolCalled = 'tool_called';
     case ApprovalRequested = 'approval_requested';
     case ApprovalDecided = 'approval_decided';
+    /** A person asked to apply what a dry run proposed; its calls follow. */
+    case ChangesetApplied = 'changeset_applied';
 }

@@ -50,19 +50,7 @@ final class WpdbChangesetStore implements PendingChangesets
      */
     public function discard(array $ids): void
     {
-        foreach ($ids as $id) {
-            $updated = $this->database->query((string) $this->database->prepare(
-                "UPDATE %i SET status = %s, arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE id = %d AND status = %s",
-                $this->schema->changesets(),
-                ChangeStatus::Discarded->value,
-                $id,
-                ChangeStatus::Pending->value,
-            ));
-
-            if ($updated === false) {
-                throw RunStoreException::writeFailed($this->database->last_error);
-            }
-        }
+        $this->setAside($ids, ChangeStatus::Pending);
     }
 
     /**
@@ -74,6 +62,8 @@ final class WpdbChangesetStore implements PendingChangesets
             'status' => $status->value,
             'object_id' => $objectId,
             'after_state' => Json::encode(['state' => $after]),
+            // A purge may have erased it while it was made: what is written here is erased by the next one.
+            'redacted' => 0,
         ];
         $updated = $this->database->update($this->schema->changesets(), $row, ['id' => $id], $this->formats($row), ['%d']);
 
@@ -96,6 +86,62 @@ final class WpdbChangesetStore implements PendingChangesets
         }
 
         return array_values(array_map($this->read(...), (array) $rows));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * One statement: of two processes, the database lets one take them.
+     */
+    public function claim(array $ids): bool
+    {
+        $claimed = $this->database->query((string) $this->database->prepare(
+            'UPDATE %i SET status = %s WHERE status = %s AND id IN ('.implode(', ', array_fill(0, count($ids), '%d')).')',
+            $this->schema->changesets(),
+            ChangeStatus::Applying->value,
+            ChangeStatus::Pending->value,
+            ...$ids,
+        ));
+
+        if ($claimed === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
+
+        if ($claimed === count($ids)) {
+            return true;
+        }
+
+        // Some were discarded meanwhile, and another process would have taken all or none: those
+        // taken here are never made.
+        if ($claimed > 0) {
+            $this->setAside($ids, ChangeStatus::Applying);
+        }
+
+        return false;
+    }
+
+    /**
+     * Discard those of these changes that are in a status, content included.
+     *
+     * @param  list<int>  $ids
+     *
+     * @throws RunStoreException
+     */
+    private function setAside(array $ids, ChangeStatus $from): void
+    {
+        foreach ($ids as $id) {
+            $updated = $this->database->query((string) $this->database->prepare(
+                "UPDATE %i SET status = %s, arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE id = %d AND status = %s",
+                $this->schema->changesets(),
+                ChangeStatus::Discarded->value,
+                $id,
+                $from->value,
+            ));
+
+            if ($updated === false) {
+                throw RunStoreException::writeFailed($this->database->last_error);
+            }
+        }
     }
 
     private function add(string $runId, ToolCall $call, int $rank, ?Change $change, ChangeStatus $status): int
