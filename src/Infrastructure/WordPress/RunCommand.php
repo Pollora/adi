@@ -34,8 +34,9 @@ final readonly class RunCommand
     }
 
     /**
-     * Queue a run. It is carried in the background, with the rights of the agent,
-     * bounded by those of `--user` when one is given.
+     * Queue a run of an agent.
+     *
+     * The run is carried in the background, with the rights of the agent, bounded by those of `--user` when one is given.
      *
      * ## OPTIONS
      *
