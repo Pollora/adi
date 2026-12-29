@@ -8,11 +8,12 @@ use Pollora\Adi\Domain\Exception\RunStoreException;
 use wpdb;
 
 /**
- * The tables of the runs: their state, their facts, their conversation and their approvals.
+ * The tables of the runs: their state, their facts, their conversation, their approvals
+ * and their changesets.
  */
 final class RunSchema
 {
-    private const string VERSION = '3';
+    private const string VERSION = '4';
 
     private const string VERSION_OPTION = 'pollora_adi_runs_version';
 
@@ -117,8 +118,36 @@ final class RunSchema
             $collate,
         ));
 
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                run_id char(36) NOT NULL,
+                call_id varchar(191) NOT NULL,
+                message_seq int(10) unsigned DEFAULT NULL,
+                call_index int(10) unsigned DEFAULT NULL,
+                change_rank int(10) unsigned NOT NULL DEFAULT 0,
+                ability varchar(191) NOT NULL,
+                arguments longtext NOT NULL,
+                object_type varchar(64) NOT NULL,
+                object_id varchar(191) DEFAULT NULL,
+                before_state longtext NOT NULL,
+                after_state longtext NOT NULL,
+                before_fingerprint char(64) DEFAULT NULL,
+                reversible tinyint(1) NOT NULL,
+                status varchar(20) NOT NULL,
+                created_at datetime NOT NULL,
+                redacted tinyint(1) NOT NULL DEFAULT 0,
+                PRIMARY KEY  (id),
+                KEY run_id (run_id),
+                KEY object (object_type, object_id),
+                KEY retention (redacted, run_id)
+            ) ENGINE=InnoDB %s;',
+            $this->changesets(),
+            $collate,
+        ));
+
         // dbDelta() reports nothing on failure: look for the tables before recording that they are there.
-        foreach ([$this->runs(), $this->events(), $this->messages(), $this->approvals()] as $table) {
+        foreach ([$this->runs(), $this->events(), $this->messages(), $this->approvals(), $this->changesets()] as $table) {
             if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
                 throw RunStoreException::missingTable($table);
             }
@@ -164,5 +193,13 @@ final class RunSchema
     public function approvals(): string
     {
         return $this->database->prefix.'adi_approvals';
+    }
+
+    /**
+     * Table of the changesets, prefixed for this site.
+     */
+    public function changesets(): string
+    {
+        return $this->database->prefix.'adi_changesets';
     }
 }

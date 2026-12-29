@@ -6,7 +6,10 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 
 use Closure;
 use Pollora\Adi\AgentRegistry;
+use Pollora\Adi\Domain\Change\Change;
+use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
+use Pollora\Adi\Domain\Port\ChangesetStore;
 use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Tool\ToolCall;
@@ -25,6 +28,22 @@ use WP_User;
  * permission check accepts the agent user. A run someone asked for is also held
  * to that person's rights: the check must accept them too, and while the ability
  * runs the agent user has no capability they lack.
+ *
+ * An ability whose class can tell what it would change has each write recorded in
+ * a changeset. Such a class extends WP_Ability, given as `ability_class`, with:
+ *
+ *     // What this call would change, without writing anything.
+ *     public function preview(mixed $input): array|WP_Error
+ *     // list<array{type: string, id: ?string, before: ?array, after: ?array, reversible?: bool}>
+ *
+ *     // The same fields of an object as they are now, or null when it is gone.
+ *     public function state(string $type, string $id, array $fields): ?array
+ *
+ *     // The id of what a call created, read from what it answered.
+ *     public function createdId(mixed $result): ?string
+ *
+ * One that writes without them cannot be undone, always waits for a person, and
+ * is written down with nothing of what it changed.
  */
 final class AbilityToolGateway implements ToolGateway
 {
@@ -35,6 +54,7 @@ final class AbilityToolGateway implements ToolGateway
         private readonly AgentRegistry $agents,
         private readonly AgentAccount $account = new AgentAccount,
         private readonly int $maxResultBytes = 16_000,
+        private ?ChangesetStore $changesets = null,
     ) {}
 
     /**
@@ -53,14 +73,14 @@ final class AbilityToolGateway implements ToolGateway
 
             $annotations = (array) ($ability->get_meta()['annotations'] ?? []);
 
+            $effect = $this->effectOf($annotations);
+
             $tools[] = new ToolDefinition(
                 $name,
                 $ability->get_description(),
                 $ability->get_input_schema(),
-                ToolEffect::fromAnnotations(
-                    isset($annotations['readonly']) ? (bool) $annotations['readonly'] : null,
-                    isset($annotations['destructive']) ? (bool) $annotations['destructive'] : null,
-                ),
+                $effect,
+                reversible: $effect === ToolEffect::Reads || $this->previews($ability),
             );
         }
 
@@ -108,7 +128,13 @@ final class AbilityToolGateway implements ToolGateway
 
             wp_set_current_user($agentUser);
 
-            return $this->result($call, $ability->execute($input));
+            $effect = $this->effectOf((array) ($ability->get_meta()['annotations'] ?? []));
+
+            return match (true) {
+                $effect === ToolEffect::Reads => $this->result($call, $ability->execute($input)),
+                $this->previews($ability) => $this->recorded($ability, $call, $run, $input, $effect),
+                default => $this->unforeseen($ability, $call, $run, $input),
+            };
         } catch (AgentAccountException) {
             return ToolResult::failure($call, 'This site has no user to run the ability as.');
         } catch (Throwable) {
@@ -121,6 +147,208 @@ final class AbilityToolGateway implements ToolGateway
 
             wp_set_current_user($previousUser);
         }
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $annotations
+     */
+    private function effectOf(array $annotations): ToolEffect
+    {
+        return ToolEffect::fromAnnotations(
+            isset($annotations['readonly']) ? (bool) $annotations['readonly'] : null,
+            isset($annotations['destructive']) ? (bool) $annotations['destructive'] : null,
+        );
+    }
+
+    /**
+     * Whether the class of the ability can tell what it would change, and read it back.
+     */
+    private function previews(WP_Ability $ability): bool
+    {
+        return is_callable([$ability, 'preview']) && is_callable([$ability, 'state']) && is_callable([$ability, 'createdId']);
+    }
+
+    /**
+     * Make a write nobody can foresee: all a changeset says is that it was made.
+     */
+    private function unforeseen(WP_Ability $ability, ToolCall $call, Run $run, mixed $input): ToolResult
+    {
+        $store = $this->changesetStore();
+        $id = $store->begin($run->id, $call, 0, null);
+        // An exception leaves it as applying: nobody knows what was done.
+        $result = $ability->execute($input);
+
+        $this->completed($store, $id, $result instanceof WP_Error ? ChangeStatus::Failed : ChangeStatus::Applied);
+
+        return $this->result($call, $result);
+    }
+
+    /**
+     * Say how a change went. The write is made: a failure here must not fail the
+     * call, which the model would then try again.
+     *
+     * @param  array<array-key, mixed>|null  $after
+     */
+    private function completed(ChangesetStore $store, int $id, ChangeStatus $status, ?string $objectId = null, ?array $after = null): void
+    {
+        try {
+            $store->complete($id, $status, $objectId, $after);
+        } catch (Throwable $error) {
+            $this->log($id, $error);
+        }
+    }
+
+    private function log(int $id, Throwable $error): void
+    {
+        error_log(sprintf('adi: change %d could not be read back (%s at %s:%d)', $id, $error::class, $error->getFile(), $error->getLine()));
+    }
+
+    /**
+     * Make a write with its changeset: written down first, then read back.
+     *
+     * preview() passes none of the checks of execute(), so they are made here first.
+     */
+    private function recorded(WP_Ability $ability, ToolCall $call, Run $run, mixed $input, ToolEffect $effect): ToolResult
+    {
+        // Since WordPress 7.2, callbacks expect prepared input.
+        $prepared = version_compare(wp_get_wp_version(), '7.2', '>=') ? $ability->prepare_input($input) : $ability->normalize_input($input);
+
+        if ($prepared instanceof WP_Error) {
+            return $this->result($call, $prepared);
+        }
+
+        $valid = $ability->validate_input($prepared);
+
+        if ($valid instanceof WP_Error) {
+            return $this->result($call, $valid);
+        }
+
+        if ($ability->check_permissions($prepared) !== true) {
+            return ToolResult::failure($call, 'The agent user is not allowed to do this.');
+        }
+
+        $preview = [$ability, 'preview'];
+        assert(is_callable($preview));
+        $planned = $preview($prepared);
+
+        if ($planned instanceof WP_Error) {
+            return $this->result($call, $planned);
+        }
+
+        $changes = $this->changes($planned);
+
+        if ($changes === null) {
+            return ToolResult::failure($call, 'The ability could not say what it would change, so it was not run.');
+        }
+
+        // It was let through without a person, as a write that can be undone.
+        if ($effect === ToolEffect::Writes && array_filter($changes, static fn (Change $change): bool => ! $change->reversible) !== []) {
+            return ToolResult::failure($call, 'This call cannot be undone, and its ability does not declare itself destructive: it was not run.');
+        }
+
+        $store = $this->changesetStore();
+        $recorded = [];
+
+        try {
+            foreach ($changes as $rank => $change) {
+                $recorded[$store->begin($run->id, $call, $rank, $change)] = $change;
+            }
+        } catch (Throwable $error) {
+            // Nothing will run: what was already written down did not happen.
+            foreach ($recorded as $id => $change) {
+                $this->completed($store, $id, ChangeStatus::Failed, $change->objectId, $change->before);
+            }
+
+            throw $error;
+        }
+
+        $result = null;
+        $answered = false;
+
+        try {
+            $result = $ability->execute($input);
+            $answered = true;
+        } finally {
+            // Read back even after a failure: part of the change may have been made.
+            $this->readBack($ability, $store, $recorded, $result, $answered);
+        }
+
+        return $this->result($call, $result);
+    }
+
+    /**
+     * Keep the state each object ended in, whatever preview() had foreseen: filters may
+     * change what is saved. A change that cannot be read back stays as applying.
+     *
+     * @param  array<int, Change>  $recorded  By the id of their record.
+     * @param  bool  $answered  False when the ability threw: what it did is not known.
+     */
+    private function readBack(WP_Ability $ability, ChangesetStore $store, array $recorded, mixed $result, bool $answered): void
+    {
+        $state = [$ability, 'state'];
+        $createdId = [$ability, 'createdId'];
+        assert(is_callable($state) && is_callable($createdId));
+        $succeeded = $answered && ! $result instanceof WP_Error;
+
+        foreach ($recorded as $id => $change) {
+            try {
+                $objectId = $change->objectId;
+
+                if ($objectId === null && $succeeded) {
+                    $created = $createdId($result);
+                    $objectId = is_scalar($created) ? (string) $created : null;
+                }
+
+                // A creation that threw or said nothing of what it made stays as applying.
+                if ($objectId === null && ($succeeded || ! $answered)) {
+                    continue;
+                }
+
+                $fields = array_keys($change->after ?? $change->before ?? []);
+                $after = $objectId === null ? null : $state($change->type, $objectId, $fields);
+
+                $this->completed($store, $id, $succeeded ? ChangeStatus::Applied : ChangeStatus::Failed, $objectId, is_array($after) ? $after : null);
+            } catch (Throwable $error) {
+                $this->log($id, $error);
+            }
+        }
+    }
+
+    /**
+     * @return list<Change>|null Null when the answer of preview() is not what was asked.
+     */
+    private function changes(mixed $planned): ?array
+    {
+        if (! is_array($planned) || $planned === []) {
+            return null;
+        }
+
+        $changes = [];
+
+        foreach ($planned as $change) {
+            if (! is_array($change) || ! is_string($change['type'] ?? null) || $change['type'] === '') {
+                return null;
+            }
+
+            $id = $change['id'] ?? null;
+            $before = $change['before'] ?? null;
+            $after = $change['after'] ?? null;
+
+            if (($id !== null && ! is_scalar($id)) || ($before !== null && ! is_array($before)) || ($after !== null && ! is_array($after))) {
+                return null;
+            }
+
+            $changes[] = new Change($change['type'], $id === null ? null : (string) $id, $before, $after, (bool) ($change['reversible'] ?? true));
+        }
+
+        return $changes;
+    }
+
+    private function changesetStore(): ChangesetStore
+    {
+        global $wpdb;
+
+        return $this->changesets ??= new WpdbChangesetStore($wpdb);
     }
 
     /**

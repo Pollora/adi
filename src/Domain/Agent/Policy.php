@@ -26,15 +26,15 @@ final readonly class Policy
     /**
      * Whether a human must decide before this tool runs.
      *
-     * A destructive tool always asks, and so does one that does not say what it
-     * does. No setting turns this off.
+     * A destructive tool always asks, so does one that does not say what it does,
+     * and one that writes what cannot be undone. No setting turns this off.
      */
     public function requiresApproval(ToolDefinition $tool): bool
     {
         return match (true) {
             in_array($tool->ability, $this->approvalFor, true) => true,
             $tool->effect === ToolEffect::Destructive, $tool->effect === ToolEffect::Unknown => true,
-            $tool->effect === ToolEffect::Writes => $this->approval === ApprovalRequirement::Writes,
+            $tool->effect === ToolEffect::Writes => ! $tool->reversible || $this->approval === ApprovalRequirement::Writes,
             default => false,
         };
     }

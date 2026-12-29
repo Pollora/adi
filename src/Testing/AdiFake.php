@@ -72,10 +72,12 @@ final class AdiFake
      * Say what an ability that is not registered does, and what it answers.
      *
      * @param  mixed  $result  What the model reads back; a closure is given the arguments and returns it.
+     * @param  bool  $reversible  False for a write the site could not undo, one whose ability
+     *                            has no preview(): it then waits for a person.
      */
-    public function ability(string $ability, ToolEffect $effect, mixed $result = null): self
+    public function ability(string $ability, ToolEffect $effect, mixed $result = null, bool $reversible = true): self
     {
-        $this->tools->declare($ability, $effect, $result);
+        $this->tools->declare($ability, $effect, $result, $reversible);
 
         return $this;
     }

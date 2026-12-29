@@ -27,3 +27,9 @@ it('asks for a listed ability even when it only reads', function (): void {
 
     expect($policy->requiresApproval(new ToolDefinition('core/read-users', 'Read users.', effect: ToolEffect::Reads)))->toBeTrue();
 });
+
+it('asks before a write that cannot be undone, whatever the policy', function (): void {
+    $tool = new ToolDefinition('acme/send', 'Send.', effect: ToolEffect::Writes, reversible: false);
+
+    expect((new Policy)->requiresApproval($tool))->toBeTrue();
+});

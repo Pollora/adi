@@ -13,6 +13,7 @@ use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Domain\Tool\ToolEffect;
 use Pollora\Adi\Infrastructure\WordPress\AbilityToolGateway;
+use Pollora\Adi\Tests\Fixtures\ChangesetsInMemory;
 
 require_once __DIR__.'/../../Fixtures/wordpress.php';
 
@@ -50,7 +51,7 @@ beforeEach(function (): void {
 
     $agents = new AgentRegistry;
     $agents->add((new AgentBuilder('writer'))->uses('site/read', 'site/write', 'site/missing')->instructions('Write.'));
-    $this->gateway = new AbilityToolGateway($agents, maxResultBytes: 60);
+    $this->gateway = new AbilityToolGateway($agents, maxResultBytes: 60, changesets: new ChangesetsInMemory);
 });
 
 afterEach(function (): void {
