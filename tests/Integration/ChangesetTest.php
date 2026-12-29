@@ -211,3 +211,13 @@ it('erases the content of a changeset after its own retention, and keeps the res
         ->and($recorded->change->objectId)->toBe((string) $this->post)
         ->and($recorded->beforeFingerprint)->toBeNull();
 });
+
+it('keeps an identifier that is not a number as it is', function (): void {
+    $id = $this->store->begin($this->run->id, new ToolCall('call-9', $this->ability, []), 0, new Change('option', 'blogname', ['value' => 'Old'], ['value' => 'New']));
+
+    expect($this->store->of($this->run->id)[0]->change->objectId)->toBe('blogname');
+
+    $this->store->complete($id, ChangeStatus::Applied, 'post_tag:news', ['value' => 'New']);
+
+    expect($this->store->of($this->run->id)[0]->change->objectId)->toBe('post_tag:news');
+});

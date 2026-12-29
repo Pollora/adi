@@ -34,7 +34,7 @@ final class WpdbChangesetStore implements ChangesetStore
      */
     public function begin(string $runId, ToolCall $call, int $rank, ?Change $change): int
     {
-        $inserted = $this->database->insert($this->schema->changesets(), [
+        $row = [
             'run_id' => $runId,
             'call_id' => substr($call->id, 0, 191),
             'message_seq' => $call->position,
@@ -50,7 +50,8 @@ final class WpdbChangesetStore implements ChangesetStore
             'reversible' => (int) ($change->reversible ?? false),
             'status' => ChangeStatus::Applying->value,
             'created_at' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
-        ]);
+        ];
+        $inserted = $this->database->insert($this->schema->changesets(), $row, $this->formats($row));
 
         if ($inserted === false) {
             throw RunStoreException::writeFailed($this->database->last_error);
@@ -64,11 +65,12 @@ final class WpdbChangesetStore implements ChangesetStore
      */
     public function complete(int $id, ChangeStatus $status, ?string $objectId, ?array $after): void
     {
-        $updated = $this->database->update($this->schema->changesets(), [
+        $row = [
             'status' => $status->value,
             'object_id' => $objectId,
             'after_state' => Json::encode(['state' => $after]),
-        ], ['id' => $id]);
+        ];
+        $updated = $this->database->update($this->schema->changesets(), $row, ['id' => $id], $this->formats($row), ['%d']);
 
         if ($updated === false) {
             throw RunStoreException::writeFailed($this->database->last_error);
@@ -89,6 +91,18 @@ final class WpdbChangesetStore implements ChangesetStore
         }
 
         return array_values(array_map($this->read(...), (array) $rows));
+    }
+
+    /**
+     * Left to itself, wpdb casts by column name, and takes any `object_id` for the
+     * number core keeps under that name.
+     *
+     * @param  array<string, int|string|null>  $row
+     * @return list<string>
+     */
+    private function formats(array $row): array
+    {
+        return array_values(array_map(static fn (int|string|null $value): string => is_int($value) ? '%d' : '%s', $row));
     }
 
     /**
