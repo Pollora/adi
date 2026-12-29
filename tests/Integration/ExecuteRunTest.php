@@ -17,6 +17,7 @@ use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
 use Pollora\Adi\Infrastructure\WordPress\AiClientModelGateway;
 use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
+use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
@@ -86,6 +87,7 @@ it('carries a queued run through a model, an ability of core and back', function
             new WpdbBudgetLedger($wpdb),
             new ConfiguredPricingSource([FakeProvider::ID.'/fake-1' => ['input' => 2, 'output' => 10]]),
             new WpdbKillSwitch($wpdb),
+            new WpdbApprovalStore($wpdb),
         ))->execute($queued->id);
     } finally {
         remove_filter('pre_http_request', $intercept);

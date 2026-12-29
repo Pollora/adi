@@ -24,6 +24,7 @@ use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\ModelGateway;
 use Pollora\Adi\Domain\Port\ModelRouter;
 use Pollora\Adi\Domain\Port\PricingSource;
+use Pollora\Adi\Domain\Port\Reviewers;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Port\ToolGateway;
@@ -40,10 +41,15 @@ use RuntimeException;
 /**
  * Everything a run touches, in memory, and what it did with it.
  */
-final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, KillSwitch, ModelGateway, ModelRouter, PricingSource, RunJournal, RunStore, ToolGateway
+final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, KillSwitch, ModelGateway, ModelRouter, PricingSource, Reviewers, RunJournal, RunStore, ToolGateway
 {
     /** @var array<string, Run> */
     public array $runs = [];
+
+    public ApprovalDoubles $approvals;
+
+    /** @var list<int> Users that run agents. */
+    public array $agentUsers = [];
 
     /** @var list<RunEvent> */
     public array $events = [];
@@ -92,6 +98,7 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, K
     public function __construct()
     {
         $this->spent = Money::zero();
+        $this->approvals = new ApprovalDoubles($this);
         $this->models = [new ModelRef('one', 'first'), new ModelRef('two', 'second')];
     }
 
@@ -104,6 +111,11 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, K
             static fn (RunEvent $event): string => (string) ($event->details['ability'] ?? $event->details['model'] ?? $event->details['status'] ?? ''),
             array_filter($this->events, static fn (RunEvent $event): bool => $event->type === $type),
         ));
+    }
+
+    public function isPerson(int $userId): bool
+    {
+        return $userId > 0 && ! in_array($userId, $this->agentUsers, true);
     }
 
     public function add(Run $run): bool

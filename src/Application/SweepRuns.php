@@ -23,7 +23,8 @@ use Throwable;
  * A run still queued is sent again: taking it is atomic, so sending it twice is
  * harmless. A run running for longer than it may is failed, never started
  * again: what it had already written to the site may not be written twice.
- * Runs waiting for approval are left alone.
+ * A run waiting for a person is left alone; one whose decision was not acted on,
+ * because a process died or its agent was full, is settled again.
  */
 final readonly class SweepRuns
 {
@@ -44,6 +45,7 @@ final readonly class SweepRuns
         private RunStore $runs,
         private RunJournal $journal,
         private Dispatcher $dispatcher,
+        private SettleRun $settlement,
         ?Closure $now = null,
     ) {
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable;
@@ -72,6 +74,14 @@ final readonly class SweepRuns
                 } catch (Throwable $error) {
                     $first ??= $error;
                 }
+            }
+        }
+
+        foreach ($this->settlement->left($since, self::BATCH) as $id) {
+            try {
+                $this->settlement->settle($id);
+            } catch (Throwable $error) {
+                $first ??= $error;
             }
         }
 

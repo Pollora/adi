@@ -99,13 +99,14 @@ final readonly class Run
     }
 
     /**
-     * The queued run, sent to a worker once more. It goes behind the runs not sent since.
+     * The run that waits, queued or approved, sent to a worker once more. It goes behind
+     * the runs not sent since.
      *
-     * @throws InvalidRunTransitionException When the run is not queued.
+     * @throws InvalidRunTransitionException When the run is in another status.
      */
     public function resent(DateTimeImmutable $at): self
     {
-        if ($this->status !== RunStatus::Queued) {
+        if (! in_array($this->status, [RunStatus::Queued, RunStatus::AwaitingApproval], true)) {
             throw InvalidRunTransitionException::resendOutsideQueued($this->id, $this->status);
         }
 

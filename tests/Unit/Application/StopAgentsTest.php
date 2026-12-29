@@ -28,7 +28,7 @@ beforeEach(function (): void {
     $this->start = fn (string $agent, string $occurrence = '') => (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
         ->start($agent, Trigger::manual(), occurrence: $occurrence);
     $this->execute = fn (string $id) => (new ExecuteRun(
-        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
+        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles->approvals,
         now: fn () => $this->clock,
     ))->execute($id);
     $this->switch = fn (): StopAgents => new StopAgents($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock);

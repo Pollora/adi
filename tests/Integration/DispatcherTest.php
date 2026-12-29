@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ExecuteRun;
+use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\SweepRuns;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
@@ -17,6 +18,7 @@ use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
 use Pollora\Adi\Infrastructure\WordPress\RunScheduler;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WordPressDispatcher;
+use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
@@ -70,8 +72,9 @@ beforeEach(function (): void {
             new WpdbBudgetLedger($wpdb),
             new ConfiguredPricingSource([]),
             new WpdbKillSwitch($wpdb),
+            new WpdbApprovalStore($wpdb),
         ),
-        static fn (): SweepRuns => new SweepRuns($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WordPressDispatcher),
+        static fn (): SweepRuns => new SweepRuns($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WordPressDispatcher, new SettleRun(new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WpdbApprovalStore($wpdb), new WordPressDispatcher)),
     );
     $this->scheduler->register();
 });

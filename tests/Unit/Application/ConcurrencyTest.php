@@ -19,7 +19,7 @@ beforeEach(function (): void {
     $this->queue = fn (string $occurrence) => (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
         ->start('writer', Trigger::manual(), occurrence: $occurrence);
     $this->execute = fn (string $id) => (new ExecuteRun(
-        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
+        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles->approvals,
         now: fn () => $this->clock,
     ))->execute($id);
 });

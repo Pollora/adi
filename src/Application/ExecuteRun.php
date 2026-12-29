@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
 use Pollora\Adi\Domain\Agent\SecurityMode;
+use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Budget\CostEstimator;
 use Pollora\Adi\Domain\Budget\Reservation;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
@@ -19,6 +20,7 @@ use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Model\ModelRequest;
 use Pollora\Adi\Domain\Model\ModelResponse;
 use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\BudgetLedger;
 use Pollora\Adi\Domain\Port\ConversationStore;
 use Pollora\Adi\Domain\Port\KillSwitch;
@@ -40,7 +42,7 @@ use Throwable;
 
 /**
  * Carries a queued run through the model and its tools, until it ends or waits
- * for an approval.
+ * for an approval, and carries it on once every call it waited for is approved.
  *
  * One process owns a run from the moment it takes it. A run whose process died
  * is never started again: what it already wrote to the site cannot be known
@@ -78,6 +80,7 @@ final readonly class ExecuteRun
         private BudgetLedger $ledger,
         private PricingSource $prices,
         private KillSwitch $killSwitch,
+        private ApprovalStore $approvals,
         private int $maxOutputTokens = 4096,
         ?Closure $now = null,
         ?Closure $wait = null,
@@ -90,14 +93,20 @@ final readonly class ExecuteRun
     }
 
     /**
-     * Run it, if it is still queued and no other process takes it first.
+     * Run it, if it is queued or approved and no other process takes it first.
      * Safe to call twice for the same run.
      */
     public function execute(string $runId): void
     {
         $queued = $this->runs->find($runId);
 
-        if ($queued?->status !== RunStatus::Queued) {
+        if (! $queued instanceof Run) {
+            return;
+        }
+
+        $resumed = $queued->status === RunStatus::AwaitingApproval;
+
+        if ($queued->status !== RunStatus::Queued && ! ($resumed && $this->approved($runId))) {
             return;
         }
 
@@ -133,7 +142,7 @@ final readonly class ExecuteRun
 
         try {
             $this->record($run, RunEventType::StatusChanged, ['status' => RunStatus::Running->value]);
-            $this->loop($run);
+            $this->loop($run, $resumed);
         } catch (RunEnded $end) {
             $this->end($runId, $end->status, $end->getMessage());
         } catch (Throwable $error) {
@@ -150,9 +159,11 @@ final readonly class ExecuteRun
     /**
      * Ask the model, run what it asks for, and again.
      *
+     * @param  bool  $resumed  Whether the run stopped for approvals, and now makes the calls it waited with.
+     *
      * @throws RunEnded When the run must stop, with how and why.
      */
-    private function loop(Run $run): void
+    private function loop(Run $run, bool $resumed): void
     {
         $agent = $this->agents->get($run->agentId);
 
@@ -169,38 +180,56 @@ final readonly class ExecuteRun
         $limits = $agent->policy->limits;
         $deadline = ($this->now)()->getTimestamp() + $limits->maxSeconds;
         $tools = $this->tools->describe($agent->abilities);
-        $messages = [$this->task($run)];
-        $this->conversations->append($run->id, 0, $messages[0]);
+        $calls = null;
+
+        if ($resumed) {
+            $messages = $this->conversations->of($run->id);
+            $calls = ($messages === [] ? null : $messages[count($messages) - 1])?->toolCalls;
+
+            if ($messages === [] || $calls === null || $calls === []) {
+                throw RunEnded::failed('The run cannot be carried on: what it waited to do was not kept.');
+            }
+
+            // The wait may have outlasted the budget: better to know before anything is written.
+            $this->affordable($run, $agent, $models, $messages, $tools, $deadline);
+        } else {
+            $messages = [$this->task($run)];
+            $this->conversations->append($run->id, 0, $messages[0]);
+        }
 
         while (true) {
             $run = $this->running($run->id);
 
-            if ($run->steps >= $limits->maxSteps) {
-                throw RunEnded::failed('The run reached its limit of steps.');
-            }
-
-            $response = $this->ask($run, $agent, $models, $messages, $tools, $deadline);
-
-            if ($response->refused) {
-                throw RunEnded::failed('The provider refused to answer.');
-            }
-
-            // An answer cut short may hold half of an instruction: none of it is acted on.
-            if ($response->truncated) {
-                throw RunEnded::failed('The answer was cut at the output limit.');
-            }
-
-            $messages[] = $response->toMessage();
-            $this->conversations->append($run->id, count($messages) - 1, $response->toMessage());
-
-            if (! $response->wantsTools()) {
-                if (($mismatch = $agent->outputSchema?->mismatch($response->text)) !== null) {
-                    throw RunEnded::failed("The answer does not have the expected structure: {$mismatch}.");
+            if ($calls === null) {
+                if ($run->steps >= $limits->maxSteps) {
+                    throw RunEnded::failed('The run reached its limit of steps.');
                 }
 
-                $this->end($run->id, RunStatus::Completed);
+                $response = $this->ask($run, $agent, $models, $messages, $tools, $deadline);
 
-                return;
+                if ($response->refused) {
+                    throw RunEnded::failed('The provider refused to answer.');
+                }
+
+                // An answer cut short may hold half of an instruction: none of it is acted on.
+                if ($response->truncated) {
+                    throw RunEnded::failed('The answer was cut at the output limit.');
+                }
+
+                $messages[] = $response->toMessage();
+                $this->conversations->append($run->id, count($messages) - 1, $response->toMessage());
+
+                if (! $response->wantsTools()) {
+                    if (($mismatch = $agent->outputSchema?->mismatch($response->text)) !== null) {
+                        throw RunEnded::failed("The answer does not have the expected structure: {$mismatch}.");
+                    }
+
+                    $this->end($run->id, RunStatus::Completed);
+
+                    return;
+                }
+
+                $calls = $response->toolCalls;
             }
 
             // A stopped run is not set aside for an approval either: it would wait there, to be approved later.
@@ -211,13 +240,14 @@ final readonly class ExecuteRun
                 throw RunEnded::failed('The run reached its limit of steps.');
             }
 
-            if ($this->awaitsApproval($run, $agent, $tools, $response->toolCalls, count($messages) - 1)) {
+            if ($this->awaitsApproval($run, $agent, $tools, $calls, count($messages) - 1)) {
                 return;
             }
 
-            $results = $this->act($run, $agent, $tools, $response->toolCalls, count($messages) - 1, $deadline);
+            $results = $this->act($run, $agent, $tools, $calls, count($messages) - 1, $deadline);
             $messages[] = Message::toolResults(...$results);
             $this->conversations->append($run->id, count($messages) - 1, Message::toolResults(...$results));
+            $calls = null;
         }
     }
 
@@ -350,32 +380,88 @@ final readonly class ExecuteRun
     }
 
     /**
+     * Whether every call the run stopped for was approved.
+     */
+    private function approved(string $runId): bool
+    {
+        $approvals = $this->approvals->forRun($runId);
+
+        return $approvals !== [] && array_all($approvals, static fn (Approval $approval): bool => $approval->approved === true);
+    }
+
+    /**
+     * The calls of one answer that need a person and were not approved.
+     *
+     * Read against the policy and the abilities as they are now, which may ask more
+     * than when the run stopped.
+     *
+     * @param  list<ToolDefinition>  $tools
+     * @param  list<ToolCall>  $calls
+     * @param  int  $position  See act().
+     * @return array<int, ToolCall> By their rank in the answer.
+     *
+     * @throws RunEnded When a call is not the one that was asked about.
+     */
+    private function unapproved(Run $run, AgentDefinition $agent, array $tools, array $calls, int $position): array
+    {
+        // A dry run writes nothing, so there is nothing to approve.
+        if ($agent->policy->dryRun) {
+            return [];
+        }
+
+        $asked = [];
+
+        foreach ($this->approvals->forRun($run->id) as $approval) {
+            if ($approval->position === $position) {
+                $asked[$approval->index] = $approval;
+            }
+        }
+
+        $waiting = [];
+
+        foreach ($calls as $index => $call) {
+            $tool = $this->definition($tools, $call->ability);
+
+            if (! $call->readable || ! $tool instanceof ToolDefinition || ! $agent->policy->requiresApproval($tool)) {
+                continue;
+            }
+
+            $approval = $asked[$index] ?? null;
+
+            if ($approval instanceof Approval && ! $approval->asked($call)) {
+                throw RunEnded::failed('A call no longer matches what was submitted for approval.');
+            }
+
+            if ($approval?->allows($call) !== true) {
+                $waiting[$index] = $call;
+            }
+        }
+
+        return $waiting;
+    }
+
+    /**
      * Stop the run before any of the calls, when one of them needs a person.
      *
      * @param  list<ToolDefinition>  $tools
      * @param  list<ToolCall>  $calls
      * @param  int  $position  See act().
+     *
+     * @throws RunEnded
      */
     private function awaitsApproval(Run $run, AgentDefinition $agent, array $tools, array $calls, int $position): bool
     {
-        // A dry run writes nothing, so there is nothing to approve.
-        if ($agent->policy->dryRun) {
+        $waiting = $this->unapproved($run, $agent, $tools, $calls, $position);
+
+        if ($waiting === []) {
             return false;
         }
 
-        $guarded = array_filter($calls, function (ToolCall $call) use ($agent, $tools): bool {
-            $tool = $this->definition($tools, $call->ability);
-
-            return $call->readable && $tool instanceof ToolDefinition && $agent->policy->requiresApproval($tool);
-        });
-
-        if ($guarded === []) {
-            return false;
-        }
-
-        foreach ($guarded as $index => $call) {
-            // The place names the call for the decision to come: a provider id may be empty.
-            $this->record($run, RunEventType::ApprovalRequested, ['position' => $position, 'index' => $index, 'ability' => $call->ability, 'arguments' => $call->arguments]);
+        // The requests are there before the run says it waits for them.
+        foreach ($waiting as $index => $call) {
+            $approval = Approval::of($run->id, $position, $index, $call, ($this->now)());
+            $this->approvals->request($approval);
+            $this->record($run, RunEventType::ApprovalRequested, ['approval' => $approval->id, 'position' => $position, 'index' => $index, 'ability' => $call->ability, 'arguments' => $call->arguments]);
         }
 
         if ($this->runs->update($run->become(RunStatus::AwaitingApproval, ($this->now)())) instanceof Run) {
@@ -383,6 +469,36 @@ final readonly class ExecuteRun
         }
 
         return true;
+    }
+
+    /**
+     * Whether the budget still allows the call that would read the results.
+     *
+     * @param  non-empty-list<ModelRef>  $models
+     * @param  list<Message>  $messages
+     * @param  list<ToolDefinition>  $tools
+     *
+     * @throws RunEnded
+     */
+    private function affordable(Run $run, AgentDefinition $agent, array $models, array $messages, array $tools, int $deadline): void
+    {
+        foreach ($models as $model) {
+            if (! $this->prices->priceOf($model) instanceof ModelPrice) {
+                continue;
+            }
+
+            $request = new ModelRequest($model, $agent->instructions, $messages, $this->maxOutputTokens, min(self::CALL_TIMEOUT, $this->left($deadline)), $tools, $agent->outputSchema?->schema);
+
+            try {
+                $this->release($this->ledger->reserve($run, $agent->budget, $this->estimator->estimate($request)));
+            } catch (BudgetExceededException $exceeded) {
+                throw RunEnded::overBudget($exceeded->getMessage());
+            }
+
+            return;
+        }
+
+        throw RunEnded::failed('No configured model has a price.');
     }
 
     /**
@@ -399,11 +515,17 @@ final readonly class ExecuteRun
     private function act(Run $run, AgentDefinition $agent, array $tools, array $calls, int $position, int $deadline): array
     {
         $results = [];
+        $unapproved = $this->unapproved($run, $agent, $tools, $calls, $position);
 
         foreach ($calls as $index => $call) {
             // Read again each time, so that a cancellation or a stop ends the calls that are left.
             $run = $this->allowed($run->id);
             $this->left($deadline);
+
+            // Asked again here, where it runs: a call that needs a person never runs without their approval.
+            if (isset($unapproved[$index])) {
+                throw RunEnded::failed('A call that needs an approval has none.');
+            }
 
             $tool = $this->definition($tools, $call->ability);
             $where = ['position' => $position, 'index' => $index, 'ability' => $call->ability];
