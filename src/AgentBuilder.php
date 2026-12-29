@@ -216,6 +216,16 @@ final class AgentBuilder
     }
 
     /**
+     * What starts the agent, without building its definition: nothing is rendered.
+     *
+     * @return list<Trigger>
+     */
+    public function declaredTriggers(): array
+    {
+        return $this->triggers;
+    }
+
+    /**
      * Expect a structured answer, described by the properties of a class.
      *
      * @param  class-string  $class

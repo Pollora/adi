@@ -8,6 +8,7 @@ use Closure;
 use Pollora\Adi\Attributes\Agent;
 use Pollora\Adi\Attributes\AgentAttribute;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
+use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\AgentNotFoundException;
 use Pollora\Adi\Domain\Exception\DuplicateAgentException;
 use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
@@ -99,6 +100,22 @@ final class AgentRegistry
         $agent = $this->index()[$id] ?? throw AgentNotFoundException::withId($id);
 
         return ($agent instanceof AgentBuilder ? $agent : $this->read($agent))->build();
+    }
+
+    /**
+     * What starts an agent. Cheaper than get(): its instructions are not rendered.
+     *
+     * @return list<Trigger>
+     *
+     * @throws AgentNotFoundException
+     * @throws DuplicateAgentException
+     * @throws InvalidAgentDefinitionException When a class is not an agent.
+     */
+    public function triggersOf(string $id): array
+    {
+        $agent = $this->index()[$id] ?? throw AgentNotFoundException::withId($id);
+
+        return ($agent instanceof AgentBuilder ? $agent : $this->read($agent))->declaredTriggers();
     }
 
     /**
