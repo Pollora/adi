@@ -477,8 +477,10 @@ final class AbilityToolGateway implements ChangesetApplication, PublicationCheck
                     continue;
                 }
 
-                // A removal, on either side, touches every field.
-                if ($change->after === null || $pending->after === null || array_intersect_key($change->after, $pending->after) !== []) {
+                // A removal, on either side, touches every field. A change of status comes with the
+                // others too: saving an object moves values a publication was read with, such as the
+                // date of a draft, and the second call could then not be applied.
+                if ($change->after === null || $pending->after === null || array_intersect_key($change->after, $pending->after + ['post_status' => true, 'status' => true]) !== []) {
                     return true;
                 }
             }

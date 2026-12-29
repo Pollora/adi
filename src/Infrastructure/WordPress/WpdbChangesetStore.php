@@ -50,19 +50,7 @@ final class WpdbChangesetStore implements PendingChangesets
      */
     public function discard(array $ids): void
     {
-        foreach ($ids as $id) {
-            $updated = $this->database->query((string) $this->database->prepare(
-                "UPDATE %i SET status = %s, arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE id = %d AND status = %s",
-                $this->schema->changesets(),
-                ChangeStatus::Discarded->value,
-                $id,
-                ChangeStatus::Pending->value,
-            ));
-
-            if ($updated === false) {
-                throw RunStoreException::writeFailed($this->database->last_error);
-            }
-        }
+        $this->setAside($ids, ChangeStatus::Pending);
     }
 
     /**
@@ -126,12 +114,34 @@ final class WpdbChangesetStore implements PendingChangesets
         // Some were discarded meanwhile, and another process would have taken all or none: those
         // taken here are never made.
         if ($claimed > 0) {
-            foreach ($ids as $id) {
-                $this->database->update($this->schema->changesets(), ['status' => ChangeStatus::Failed->value], ['id' => $id, 'status' => ChangeStatus::Applying->value], ['%s'], ['%d', '%s']);
-            }
+            $this->setAside($ids, ChangeStatus::Applying);
         }
 
         return false;
+    }
+
+    /**
+     * Discard those of these changes that are in a status, content included.
+     *
+     * @param  list<int>  $ids
+     *
+     * @throws RunStoreException
+     */
+    private function setAside(array $ids, ChangeStatus $from): void
+    {
+        foreach ($ids as $id) {
+            $updated = $this->database->query((string) $this->database->prepare(
+                "UPDATE %i SET status = %s, arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE id = %d AND status = %s",
+                $this->schema->changesets(),
+                ChangeStatus::Discarded->value,
+                $id,
+                $from->value,
+            ));
+
+            if ($updated === false) {
+                throw RunStoreException::writeFailed($this->database->last_error);
+            }
+        }
     }
 
     private function add(string $runId, ToolCall $call, int $rank, ?Change $change, ChangeStatus $status): int

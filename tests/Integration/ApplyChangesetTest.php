@@ -56,9 +56,10 @@ final class WritePostField extends WP_Ability
  * A completed dry run that proposes these writes on one post, ready to be applied.
  *
  * @param  list<array{string, string}>  $writes  Field and value.
+ * @param  bool  $asked  Whether an editor asked for the run, whose rights then bound it.
  * @return object{post: int, run: Run, agent: string, user: int, apply: Closure, statuses: Closure}
  */
-function proposedRun(array $writes): object
+function proposedRun(array $writes, bool $asked = false): object
 {
     global $wpdb;
 
@@ -87,7 +88,8 @@ function proposedRun(array $writes): object
     $runs = new WpdbRunStore($wpdb);
     $changesets = new WpdbChangesetStore($wpdb);
     $gateway = new AbilityToolGateway($agents, changesets: $changesets);
-    $run = Run::queue(wp_generate_uuid4(), $agent, Trigger::manual(), IdempotencyKey::for($agent, Trigger::manual()), new DateTimeImmutable, dryRun: true);
+    $initiator = $asked ? wp_insert_user(['user_login' => 'asker-'.$suffix, 'user_pass' => wp_generate_password(), 'role' => 'editor']) : null;
+    $run = Run::queue(wp_generate_uuid4(), $agent, Trigger::manual(), IdempotencyKey::for($agent, Trigger::manual()), new DateTimeImmutable, initiatedBy: $initiator, dryRun: true);
     $runs->add($run);
 
     foreach ($writes as $index => [$field, $value]) {
@@ -102,6 +104,7 @@ function proposedRun(array $writes): object
         'post' => $post,
         'run' => $run,
         'user' => $user,
+        'initiator' => $initiator,
         'apply' => static fn () => $apply->apply($run->id, $person),
         'statuses' => static fn (): array => array_map(static fn ($change): ChangeStatus => $change->status, $changesets->of($run->id)),
     ];
@@ -150,6 +153,20 @@ it('writes nothing once the agent user lost the right', function (): void {
         get_userdata($proposed->user)->remove_cap('edit_posts');
 
         expect($proposed->apply)->toThrow(ChangesetException::class, 'not allowed');
+        clean_post_cache($proposed->post);
+        expect(get_post($proposed->post)->post_title)->toBe('Old');
+    } finally {
+        wp_delete_post($proposed->post, true);
+    }
+});
+
+it('writes nothing once who asked for the run lost the right', function (): void {
+    $proposed = proposedRun([['post_title', 'New']], asked: true);
+
+    try {
+        get_userdata($proposed->initiator)->set_role('subscriber');
+
+        expect($proposed->apply)->toThrow(ChangesetException::class, 'asked for this run');
         clean_post_cache($proposed->post);
         expect(get_post($proposed->post)->post_title)->toBe('Old');
     } finally {

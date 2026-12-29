@@ -160,6 +160,8 @@ it('refuses a call that changes what an earlier one already proposes to change',
         ->and($this->store->changes)->toHaveCount(1);
 })->with([
     'same field' => [postChange('7', ['title' => 'Old'], ['title' => 'A']), postChange('7', ['title' => 'Old'], ['title' => 'B'])],
+    'publication after an edit' => [postChange('7', ['title' => 'Old'], ['title' => 'A']), postChange('7', ['post_status' => 'draft'], ['post_status' => 'publish'])],
+    'status after an edit' => [postChange('7', ['title' => 'Old'], ['title' => 'A']), postChange('7', ['status' => 'draft'], ['status' => 'publish'])],
     'removal after' => [postChange('7', ['title' => 'Old'], ['title' => 'A']), postChange('7', ['title' => 'Old'], null)],
     'removal before' => [postChange('7', ['title' => 'Old'], null), postChange('7', ['status' => 'draft'], ['status' => 'trash'])],
 ]);
