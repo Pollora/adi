@@ -36,6 +36,7 @@ use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Domain\Tool\ToolDefinition;
 use Pollora\Adi\Domain\Tool\ToolEffect;
 use Pollora\Adi\Domain\Tool\ToolResult;
+use Pollora\Adi\Testing\InMemoryApprovalStore;
 use RuntimeException;
 
 /**
@@ -46,7 +47,7 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, K
     /** @var array<string, Run> */
     public array $runs = [];
 
-    public ApprovalDoubles $approvals;
+    public InMemoryApprovalStore $approvals;
 
     /** @var list<int> Users that run agents. */
     public array $agentUsers = [];
@@ -98,7 +99,7 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, K
     public function __construct()
     {
         $this->spent = Money::zero();
-        $this->approvals = new ApprovalDoubles($this);
+        $this->approvals = new InMemoryApprovalStore($this);
         $this->models = [new ModelRef('one', 'first'), new ModelRef('two', 'second')];
     }
 
