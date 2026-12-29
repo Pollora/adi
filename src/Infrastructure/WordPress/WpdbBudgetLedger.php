@@ -145,6 +145,9 @@ final class WpdbBudgetLedger implements BudgetLedger
     /**
      * Give back the reservations older than their lifetime.
      *
+     * Dates are stored to the second, rounded down: a reservation is given back once its
+     * second of expiry has passed, so that it never lasts less than its lifetime.
+     *
      * @return int How many were given back.
      *
      * @throws BudgetLedgerException
@@ -155,7 +158,7 @@ final class WpdbBudgetLedger implements BudgetLedger
 
         do {
             $ids = $this->database->get_col($this->database->prepare(
-                'SELECT id FROM %i WHERE released = 0 AND expires_at <= %s LIMIT %d',
+                'SELECT id FROM %i WHERE released = 0 AND expires_at < %s LIMIT %d',
                 $this->schema->ledger(),
                 $this->utc(),
                 self::BATCH,

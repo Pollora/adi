@@ -101,6 +101,20 @@ it('throws, rather than dropping a cost, while another process holds the reserva
     expect(committed($this->agent))->toBe(500_000);
 });
 
+it('keeps a reservation for at least its lifetime, wherever in a second it was made', function (): void {
+    global $wpdb;
+
+    $brief = new WpdbBudgetLedger($wpdb, lifetime: 1);
+    $budget = new AgentBudget(perMonth: Money::of(1));
+
+    // Just before the next second: a date rounded down would expire at once.
+    usleep((int) ((1.95 - fmod(microtime(true), 1.0)) * 1_000_000) % 1_000_000);
+    $brief->reserve(integrationRun($this->agent), $budget, Money::of(1));
+    usleep(200_000);
+
+    expect(fn () => $brief->reserve(integrationRun($this->agent), $budget, Money::of(1)))->toThrow(BudgetExceededException::class);
+});
+
 it('gives back the reservation of a process that never settled it', function (): void {
     global $wpdb;
 
