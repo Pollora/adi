@@ -14,6 +14,11 @@ use ShipMonk\ComposerDependencyAnalyser\Config\ErrorType;
 $configuration = require __DIR__.'/vendor/pollora/harness/presets/composer-dependency-analyser.php';
 
 /*
+ * The assertions of Adi::fake() are only called from tests, where PHPUnit is.
+ */
+$configuration->ignoreErrorsOnPackageAndPath('phpunit/phpunit', __DIR__.'/src/Testing', [ErrorType::DEV_DEPENDENCY_IN_PROD]);
+
+/*
  * Action Scheduler is optional and has no autoloader: it is used only when the
  * site has loaded it.
  */

@@ -2,22 +2,23 @@
 
 declare(strict_types=1);
 
-namespace Pollora\Adi\Tests\Fixtures;
+namespace Pollora\Adi\Testing;
 
 use DateTimeImmutable;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Port\ApprovalStore;
+use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\RunStatus;
 
 /**
- * Approval requests in memory, beside the runs of RunDoubles.
+ * Approval requests kept for the length of a test.
  */
-final class ApprovalDoubles implements ApprovalStore
+final class InMemoryApprovalStore implements ApprovalStore
 {
     /** @var array<string, Approval> */
-    public array $approvals = [];
+    private array $approvals = [];
 
-    public function __construct(private readonly RunDoubles $doubles) {}
+    public function __construct(private readonly RunStore $runs) {}
 
     public function request(Approval $approval): void
     {
@@ -56,15 +57,13 @@ final class ApprovalDoubles implements ApprovalStore
     public function pending(int $limit): array
     {
         return array_slice(array_values(array_filter($this->approvals, fn (Approval $approval): bool => $approval->approved === null
-            && $this->doubles->find($approval->runId)?->status === RunStatus::AwaitingApproval)), 0, $limit);
+            && $this->runs->find($approval->runId)?->status === RunStatus::AwaitingApproval)), 0, $limit);
     }
 
     public function settled(DateTimeImmutable $since, int $limit): array
     {
-        $settled = array_filter($this->doubles->idle(RunStatus::AwaitingApproval, $since, PHP_INT_MAX), function (string $runId): bool {
-            $approvals = $this->forRun($runId);
-
-            $decisions = array_map(static fn (Approval $approval): ?bool => $approval->approved, $approvals);
+        $settled = array_filter($this->runs->idle(RunStatus::AwaitingApproval, $since, PHP_INT_MAX), function (string $runId): bool {
+            $decisions = array_map(static fn (Approval $approval): ?bool => $approval->approved, $this->forRun($runId));
 
             return $decisions !== [] && (in_array(false, $decisions, true) || ! in_array(null, $decisions, true));
         });

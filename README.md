@@ -6,7 +6,7 @@
 
 Autonomous AI agents for WordPress and Pollora. Agents are declared in code, run in the background under a dedicated user, stay within a budget, and leave a trace of every action. The ones that write ask a human first when they should.
 
-> **Status: in development.** Nothing is released yet. Agents can be declared; they cannot run. The work is planned in five lots; follow them through the [milestones](https://github.com/Pollora/adi/milestones) and the epic issues.
+> **Status: in development.** Nothing is released yet. Agents can be declared, run by your code and tested; no trigger starts them yet. The work is planned in five lots; follow them through the [milestones](https://github.com/Pollora/adi/milestones) and the epic issues.
 
 > Part of [Pollora](https://pollora.dev), the Laravel framework for WordPress. The name comes from the ADI, the *Autonomous Drone Insects* of *Black Mirror* — bees, like everything in Pollora. Ours are designed not to be hijacked.
 
@@ -144,6 +144,40 @@ $decide->refuse($approvalId, get_current_user_id(), 'Keep that page.');
 adi does not check who may decide: do it before calling, and pass the id of the user who is asking. It only refuses a user that does not exist or runs an agent. The first decision on a call stands. One refusal cancels the run, and none of the calls it waited for is made. Once all are approved, the run is sent back to a worker, which makes exactly those calls: the rights of the agent and of who started the run, the kill switch and the budget are read again. If the agent came to require more approvals in the meantime, the run waits again. Who decided, when and with what comment is kept, and an approval names its author as editorial owner of the change. Requests do not expire.
 
 `SweepRuns` takes the same `SettleRun`, to send again an approved run that was lost or found its agent full: one approved in the very instant it stopped may wait for that sweep, up to ten minutes.
+
+## Testing agents
+
+`Adi::fake()` runs your agents with the real runtime, on responses written in advance: no model is called, no ability runs, nothing is stored. It works without WordPress. The assertions need PHPUnit, which Pest brings.
+
+```php
+it('writes a title, and asks before deleting the draft it replaces', function (): void {
+    $adi = Adi::fake([
+        FakeResponse::toolCall('site/read-post', ['id' => 42]),
+        FakeResponse::toolCall('site/delete-draft', ['id' => 41]),
+        FakeResponse::json(['title' => 'A better title']),
+    ])
+        ->ability('site/read-post', ToolEffect::Reads, ['title' => 'Old title'])
+        ->ability('site/delete-draft', ToolEffect::Destructive);
+
+    $run = Adi::run(TitleWriter::class, ['post' => 42]);
+
+    expect($run->status)->toBe(RunStatus::AwaitingApproval);
+    Adi::assertAbilityCalled('site/read-post', fn (array $arguments): bool => $arguments === ['id' => 42]);
+    Adi::assertRequestedApproval(TitleWriter::class, 'site/delete-draft');
+    Adi::assertNothingWritten();
+
+    expect($adi->approve($run)->status)->toBe(RunStatus::Completed);
+    Adi::assertAbilityCalled('site/delete-draft');
+    Adi::assertBudgetReserved(lessThan: 0.10);
+});
+```
+
+- **Responses:** `FakeResponse::text()`, `json()`, `toolCall()` (add more calls to the same answer with `andToolCall()`) and `failure()`. Give one for each call the model will get: a test that runs out fails.
+- **Abilities:** declare what each one does and what it answers. One registered on the site is described by its own annotations, whatever the test says. None is ever executed.
+- **Assertions:** `assertAbilityCalled` and `assertAbilityNotCalled` look at the calls that would really have acted, so not at refused or dry-run ones. `assertNothingWritten` counts an ability of unknown effect as a write. `assertRequestedApproval` takes the id or the class of an agent. `assertBudgetReserved` checks the most a run had committed at once, spent and set aside, at 3 in and 15 out per million tokens unless you give `Adi::fake()` another price.
+- **Decisions:** `$adi->approve($run)` and `$adi->refuse($run)` carry the run on.
+
+Only `Adi::run()` goes through the fake: a `StartRun` or a `RunScheduler` your code wires keeps its own adapters. No right is checked, neither of the agent nor of who asks, and no input schema: a passing test does not show that the site would allow the call. Call `Adi::useRegistry(null)` between tests that declare agents.
 
 ## Packages
 
