@@ -47,6 +47,8 @@ final readonly class StartRun
      * @param  int|null  $initiatedBy  The user who asked, whose rights then bound the run; 0 for a visitor.
      * @param  string  $object  See IdempotencyKey::for().
      * @param  string  $occurrence  See IdempotencyKey::for().
+     * @param  bool  $dryRun  Propose the writes instead of making them. An agent that only
+     *                        simulates does so whatever is said here.
      * @return Run|null The queued run, or null when the same work already has one.
      *
      * @throws AgentNotFoundException
@@ -60,8 +62,9 @@ final readonly class StartRun
         ?int $initiatedBy = null,
         string $object = '',
         string $occurrence = '',
+        bool $dryRun = false,
     ): ?Run {
-        $this->agents->get($agentId);
+        $dryRun = $this->agents->get($agentId)->policy->dryRun || $dryRun;
 
         if ($this->killSwitch->stops($agentId)) {
             throw AgentStoppedException::named($agentId);
@@ -71,10 +74,11 @@ final readonly class StartRun
             Uuid::v4(),
             $agentId,
             $trigger,
-            IdempotencyKey::for($agentId, $trigger, $object, $inputs, $occurrence),
+            IdempotencyKey::for($agentId, $trigger, $object, $inputs, $occurrence, $dryRun),
             ($this->now)(),
             $inputs,
             $initiatedBy,
+            $dryRun,
         );
 
         if (! $this->runs->add($run)) {

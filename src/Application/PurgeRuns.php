@@ -7,6 +7,7 @@ namespace Pollora\Adi\Application;
 use Closure;
 use DateTimeImmutable;
 use Pollora\Adi\Domain\Port\ChangeContent;
+use Pollora\Adi\Domain\Port\PendingContent;
 use Pollora\Adi\Domain\Port\RunContent;
 use Pollora\Adi\Domain\Run\Retention;
 
@@ -47,6 +48,11 @@ final readonly class PurgeRuns
         if ($this->content instanceof ChangeContent) {
             $changedBefore = $this->retention->changesetCutoff(($this->now)());
             $this->inPasses(fn (): bool => $this->content->eraseChanges($changedBefore, self::BATCH));
+        }
+
+        if ($this->content instanceof PendingContent) {
+            $proposedBefore = $this->retention->pendingCutoff(($this->now)());
+            $this->inPasses(fn (): bool => $this->content->discardPending($proposedBefore, self::BATCH));
         }
     }
 

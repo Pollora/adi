@@ -110,7 +110,7 @@ A listener runs inside the worker that carries the run, so it should be quick. O
 
 ### What is kept, and for how long
 
-Inputs, the conversation, what each call was given and answered, the reason a run ended and the comment of a decision are erased 30 days after the run ended. Changesets, the arguments and values they hold included, are kept 90 days (`new Retention(changesetDays: 90)`), then lose their content. The runs, their facts, their cost and tokens, and who decided what stay. A run that waits for a person loses nothing.
+Inputs, the conversation, what each call was given and answered, the reason a run ended and the comment of a decision are erased 30 days after the run ended. Changesets, the arguments and values they hold included, are kept 90 days (`new Retention(changesetDays: 90)`), then lose their content; what a dry run proposes has its own duration (see [Dry runs](#dry-runs)). The runs, their facts, their cost and tokens, and who decided what stay. A run that waits for a person loses nothing.
 
 ```php
 $retention = new Retention(days: 30, redacted: false);
@@ -221,7 +221,23 @@ public function restore(string $type, string $id, ?array $before): true|WP_Error
 
 `AbilityToolGateway` calls `preview()` as the agent, after checking the same rights as for the call itself, writes the change down, runs the ability, then keeps the state it reads back, after a failure too. When the change cannot be written down, the ability is not run. A change left `applying` is one whose outcome nobody knows. Keep out of `before` what changes on every save, such as the date of modification.
 
-**A write ability without these methods cannot be undone, and always waits for a person**, whatever the policy. So does one without `restore`, or whose `restorable()` says no: its changes are written down as final. So does a destructive one. Its changeset only says that it was called, and with what. A call that `preview()` marks `reversible: false` is refused when its ability declares that it merely writes: declare it destructive. `WpdbChangesetStore` reads the changes of a run; undoing them and the dry-run diff are not there yet.
+**A write ability without these methods cannot be undone, and always waits for a person**, whatever the policy. So does one without `restore`, or whose `restorable()` says no: its changes are written down as final. So does a destructive one. Its changeset only says that it was called, and with what. A call that `preview()` marks `reversible: false` is refused when its ability declares that it merely writes: declare it destructive. `WpdbChangesetStore` reads the changes of a run; undoing them is not there yet.
+
+## Dry runs
+
+A dry run reads as usual and writes nothing: each write is kept as a pending change, with what the object holds and what it would hold, and nobody is asked to approve. An agent declared with `#[DryRun]` or `dryRun()` only ever simulates; any other can be asked to, per task:
+
+```php
+$start()->start('seo-writer', Trigger::manual(), ['post' => 42], dryRun: true);
+```
+
+```bash
+wp adi run seo-writer --dry-run
+```
+
+A call is refused, and nothing is kept, when it could not be undone, or when it touches what an earlier call of the same run already proposes to change: each one is read against the site as it is. A creation gives no id, so nothing later in the run can use what it would have made.
+
+A pending change can be applied for 7 days (`new Retention(pendingDays: 7)`), then it is erased. It is kept that long on a redacted site too. Applying a changeset is not there yet.
 
 ## Rights
 

@@ -65,6 +65,7 @@ final class WpdbRunStore implements RunStore
             'queued_at' => $this->utc($run->queuedAt),
             'changed_at' => $this->utc($run->changedAt),
             'reason' => $run->reason === null ? null : $this->text($run->reason),
+            'dry_run' => (int) $run->dryRun,
         ]);
 
         $error = $this->database->last_error;
@@ -243,6 +244,7 @@ final class WpdbRunStore implements RunStore
             new DateTimeImmutable((string) $row['changed_at'], $utc),
             $row['reason'] === null ? null : (string) $row['reason'],
             (int) $row['revision'],
+            (bool) $row['dry_run'],
         );
     }
 

@@ -13,7 +13,7 @@ use wpdb;
  */
 final class RunSchema
 {
-    private const string VERSION = '4';
+    private const string VERSION = '5';
 
     private const string VERSION_OPTION = 'pollora_adi_runs_version';
 
@@ -54,6 +54,7 @@ final class RunSchema
                 reason text DEFAULT NULL,
                 revision bigint(20) unsigned NOT NULL DEFAULT 0,
                 purged tinyint(1) NOT NULL DEFAULT 0,
+                dry_run tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY  (id),
                 UNIQUE KEY idempotency_key (idempotency_key),
                 KEY status_changed (status, changed_at),
@@ -153,8 +154,9 @@ final class RunSchema
             }
         }
 
-        // A table that was there may not have taken its new column: without it, nothing would ever be purged.
-        foreach ([$this->runs() => 'purged', $this->events() => 'redacted', $this->approvals() => 'redacted'] as $table => $column) {
+        // A table that was there may not have taken its new column: without it, nothing would ever be
+        // purged, or a dry run could not be told from a real one.
+        foreach ([[$this->runs(), 'purged'], [$this->runs(), 'dry_run'], [$this->events(), 'redacted'], [$this->approvals(), 'redacted']] as [$table, $column]) {
             if ($this->database->get_var($this->database->prepare('SHOW COLUMNS FROM %i LIKE %s', $table, $column)) !== $column) {
                 throw RunStoreException::missingColumn($table, $column);
             }

@@ -10,14 +10,14 @@ use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Exception\RunStoreException;
-use Pollora\Adi\Domain\Port\ChangesetStore;
+use Pollora\Adi\Domain\Port\PendingChangesets;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use wpdb;
 
 /**
  * Changesets in the database of the site. RunSchema creates their table.
  */
-final class WpdbChangesetStore implements ChangesetStore
+final class WpdbChangesetStore implements PendingChangesets
 {
     private readonly RunSchema $schema;
 
@@ -34,30 +34,35 @@ final class WpdbChangesetStore implements ChangesetStore
      */
     public function begin(string $runId, ToolCall $call, int $rank, ?Change $change): int
     {
-        $row = [
-            'run_id' => $runId,
-            'call_id' => substr($call->id, 0, 191),
-            'message_seq' => $call->position,
-            'call_index' => $call->index,
-            'change_rank' => $rank,
-            'ability' => $call->ability,
-            'arguments' => Json::encode($call->arguments),
-            'object_type' => $change->type ?? '',
-            'object_id' => $change?->objectId,
-            'before_state' => Json::encode(['state' => $change?->before]),
-            'after_state' => Json::encode(['state' => $change?->after]),
-            'before_fingerprint' => $change instanceof Change ? Change::fingerprint($change->before) : null,
-            'reversible' => (int) ($change->reversible ?? false),
-            'status' => ChangeStatus::Applying->value,
-            'created_at' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
-        ];
-        $inserted = $this->database->insert($this->schema->changesets(), $row, $this->formats($row));
+        return $this->add($runId, $call, $rank, $change, ChangeStatus::Applying);
+    }
 
-        if ($inserted === false) {
-            throw RunStoreException::writeFailed($this->database->last_error);
+    /**
+     * {@inheritDoc}
+     */
+    public function propose(string $runId, ToolCall $call, int $rank, Change $change): int
+    {
+        return $this->add($runId, $call, $rank, $change, ChangeStatus::Pending);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function discard(array $ids): void
+    {
+        foreach ($ids as $id) {
+            $updated = $this->database->query((string) $this->database->prepare(
+                "UPDATE %i SET status = %s, arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE id = %d AND status = %s",
+                $this->schema->changesets(),
+                ChangeStatus::Discarded->value,
+                $id,
+                ChangeStatus::Pending->value,
+            ));
+
+            if ($updated === false) {
+                throw RunStoreException::writeFailed($this->database->last_error);
+            }
         }
-
-        return (int) $this->database->insert_id;
     }
 
     /**
@@ -91,6 +96,34 @@ final class WpdbChangesetStore implements ChangesetStore
         }
 
         return array_values(array_map($this->read(...), (array) $rows));
+    }
+
+    private function add(string $runId, ToolCall $call, int $rank, ?Change $change, ChangeStatus $status): int
+    {
+        $row = [
+            'run_id' => $runId,
+            'call_id' => substr($call->id, 0, 191),
+            'message_seq' => $call->position,
+            'call_index' => $call->index,
+            'change_rank' => $rank,
+            'ability' => $call->ability,
+            'arguments' => Json::encode($call->arguments),
+            'object_type' => $change->type ?? '',
+            'object_id' => $change?->objectId,
+            'before_state' => Json::encode(['state' => $change?->before]),
+            'after_state' => Json::encode(['state' => $change?->after]),
+            'before_fingerprint' => $change instanceof Change ? Change::fingerprint($change->before) : null,
+            'reversible' => (int) ($change->reversible ?? false),
+            'status' => $status->value,
+            'created_at' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
+        ];
+        $inserted = $this->database->insert($this->schema->changesets(), $row, $this->formats($row));
+
+        if ($inserted === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
+
+        return (int) $this->database->insert_id;
     }
 
     /**

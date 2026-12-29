@@ -46,12 +46,15 @@ final readonly class RunCommand
      * [--input=<json>]
      * : What the agent works on, as a JSON object.
      *
+     * [--dry-run]
+     * : Propose the changes instead of making them.
+     *
      * ## EXAMPLES
      *
      *     wp adi run seo-writer --input='{"post":42}' --user=editor
      *
      * @param  list<string>  $arguments
-     * @param  array<string, string>  $options
+     * @param  array<string, string|bool>  $options
      */
     public function __invoke(array $arguments, array $options = []): void
     {
@@ -64,7 +67,7 @@ final readonly class RunCommand
                 return;
             }
 
-            $inputs = isset($options['input']) ? json_decode($options['input'], true) : [];
+            $inputs = isset($options['input']) ? json_decode((string) $options['input'], true) : [];
 
             if (! is_array($inputs)) {
                 $this->say('error', 'The input is not a JSON object.');
@@ -73,7 +76,7 @@ final readonly class RunCommand
             }
 
             $user = get_current_user_id();
-            $run = ($this->start)()->start($agent, Trigger::command('run'), $inputs, $user > 0 ? $user : null, '', Uuid::v4());
+            $run = ($this->start)()->start($agent, Trigger::command('run'), $inputs, $user > 0 ? $user : null, '', Uuid::v4(), ($options['dry-run'] ?? false) !== false);
         } catch (Throwable $error) {
             $this->say('error', $error->getMessage());
 

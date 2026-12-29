@@ -30,6 +30,7 @@ use Pollora\Adi\Domain\Port\PricingSource;
 use Pollora\Adi\Domain\Port\PublicationCheck;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunStore;
+use Pollora\Adi\Domain\Port\Simulation;
 use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
@@ -406,7 +407,7 @@ final readonly class ExecuteRun
     private function unapproved(Run $run, AgentDefinition $agent, array $tools, array $calls, int $position): array
     {
         // A dry run writes nothing, so there is nothing to approve.
-        if ($agent->policy->dryRun) {
+        if ($this->simulates($run, $agent)) {
             return [];
         }
 
@@ -450,6 +451,22 @@ final readonly class ExecuteRun
         }
 
         return $asked;
+    }
+
+    /**
+     * The run says what was asked when it was queued; an agent made to simulate since
+     * then simulates too.
+     */
+    private function simulates(Run $run, AgentDefinition $agent): bool
+    {
+        return $run->dryRun || $agent->policy->dryRun;
+    }
+
+    private function simulated(Run $run, ToolCall $call): ToolResult
+    {
+        return $this->tools instanceof Simulation
+            ? $this->tools->simulate($call, $run)
+            : ToolResult::success($call, ['dry_run' => true, 'done' => false]);
     }
 
     /**
@@ -556,7 +573,7 @@ final readonly class ExecuteRun
             $result = match (true) {
                 ! $call->readable => ToolResult::failure($call, 'The arguments of this call could not be read.'),
                 ! $tool instanceof ToolDefinition => ToolResult::failure($call, 'This ability is not available to this agent.'),
-                $agent->policy->dryRun && $tool->effect !== ToolEffect::Reads => ToolResult::success($call, ['dry_run' => true, 'done' => false]),
+                $this->simulates($run, $agent) && $tool->effect !== ToolEffect::Reads => $this->simulated($run, $call->at($position, $index)),
                 // Checked again where it runs: an earlier call of the same answer may have made it possible to publish.
                 ($asked[$index] ?? null)?->allows($call) !== true && $this->publishes($run, $tool, $call->at($position, $index)) => ToolResult::failure($call, 'This call publishes, which a person approves first. It was not run: make it again to ask them.'),
                 default => $this->tools->execute($call->at($position, $index), $run),
