@@ -42,7 +42,8 @@ use WP_User;
  *     // The id of what a call created, read from what it answered.
  *     public function createdId(mixed $result): ?string
  *
- * One that writes without them cannot be undone, and always waits for a person.
+ * One that writes without them cannot be undone, always waits for a person, and
+ * is written down with nothing of what it changed.
  */
 final class AbilityToolGateway implements ToolGateway
 {
@@ -129,9 +130,11 @@ final class AbilityToolGateway implements ToolGateway
 
             $effect = $this->effectOf((array) ($ability->get_meta()['annotations'] ?? []));
 
-            return $effect !== ToolEffect::Reads && $this->previews($ability)
-                ? $this->recorded($ability, $call, $run, $input, $effect)
-                : $this->result($call, $ability->execute($input));
+            return match (true) {
+                $effect === ToolEffect::Reads => $this->result($call, $ability->execute($input)),
+                $this->previews($ability) => $this->recorded($ability, $call, $run, $input, $effect),
+                default => $this->unforeseen($ability, $call, $run, $input),
+            };
         } catch (AgentAccountException) {
             return ToolResult::failure($call, 'This site has no user to run the ability as.');
         } catch (Throwable) {
@@ -163,6 +166,41 @@ final class AbilityToolGateway implements ToolGateway
     private function previews(WP_Ability $ability): bool
     {
         return is_callable([$ability, 'preview']) && is_callable([$ability, 'state']) && is_callable([$ability, 'createdId']);
+    }
+
+    /**
+     * Make a write nobody can foresee: all a changeset says is that it was made.
+     */
+    private function unforeseen(WP_Ability $ability, ToolCall $call, Run $run, mixed $input): ToolResult
+    {
+        $store = $this->changesetStore();
+        $id = $store->begin($run->id, $call, 0, null);
+        // An exception leaves it as applying: nobody knows what was done.
+        $result = $ability->execute($input);
+
+        $this->completed($store, $id, $result instanceof WP_Error ? ChangeStatus::Failed : ChangeStatus::Applied);
+
+        return $this->result($call, $result);
+    }
+
+    /**
+     * Say how a change went. The write is made: a failure here must not fail the
+     * call, which the model would then try again.
+     *
+     * @param  array<array-key, mixed>|null  $after
+     */
+    private function completed(ChangesetStore $store, int $id, ChangeStatus $status, ?string $objectId = null, ?array $after = null): void
+    {
+        try {
+            $store->complete($id, $status, $objectId, $after);
+        } catch (Throwable $error) {
+            $this->log($id, $error);
+        }
+    }
+
+    private function log(int $id, Throwable $error): void
+    {
+        error_log(sprintf('adi: change %d could not be read back (%s at %s:%d)', $id, $error::class, $error->getFile(), $error->getLine()));
     }
 
     /**
@@ -204,15 +242,24 @@ final class AbilityToolGateway implements ToolGateway
         }
 
         // It was let through without a person, as a write that can be undone.
-        if ($effect !== ToolEffect::Destructive && array_filter($changes, static fn (Change $change): bool => ! $change->reversible) !== []) {
+        if ($effect === ToolEffect::Writes && array_filter($changes, static fn (Change $change): bool => ! $change->reversible) !== []) {
             return ToolResult::failure($call, 'This call cannot be undone, and its ability does not declare itself destructive: it was not run.');
         }
 
         $store = $this->changesetStore();
         $recorded = [];
 
-        foreach ($changes as $change) {
-            $recorded[$store->begin($run->id, $call->id, $call->ability, $call->arguments, $change)] = $change;
+        try {
+            foreach ($changes as $rank => $change) {
+                $recorded[$store->begin($run->id, $call, $rank, $change)] = $change;
+            }
+        } catch (Throwable $error) {
+            // Nothing will run: what was already written down did not happen.
+            foreach ($recorded as $id => $change) {
+                $this->completed($store, $id, ChangeStatus::Failed, $change->objectId, $change->before);
+            }
+
+            throw $error;
         }
 
         $result = null;
@@ -223,7 +270,7 @@ final class AbilityToolGateway implements ToolGateway
             $answered = true;
         } finally {
             // Read back even after a failure: part of the change may have been made.
-            $this->readBack($ability, $store, $recorded, $result, $answered && ! $result instanceof WP_Error);
+            $this->readBack($ability, $store, $recorded, $result, $answered);
         }
 
         return $this->result($call, $result);
@@ -234,12 +281,14 @@ final class AbilityToolGateway implements ToolGateway
      * change what is saved. A change that cannot be read back stays as applying.
      *
      * @param  array<int, Change>  $recorded  By the id of their record.
+     * @param  bool  $answered  False when the ability threw: what it did is not known.
      */
-    private function readBack(WP_Ability $ability, ChangesetStore $store, array $recorded, mixed $result, bool $succeeded): void
+    private function readBack(WP_Ability $ability, ChangesetStore $store, array $recorded, mixed $result, bool $answered): void
     {
         $state = [$ability, 'state'];
         $createdId = [$ability, 'createdId'];
         assert(is_callable($state) && is_callable($createdId));
+        $succeeded = $answered && ! $result instanceof WP_Error;
 
         foreach ($recorded as $id => $change) {
             try {
@@ -250,17 +299,17 @@ final class AbilityToolGateway implements ToolGateway
                     $objectId = is_scalar($created) ? (string) $created : null;
                 }
 
-                if ($objectId === null && $succeeded) {
+                // A creation that threw or said nothing of what it made stays as applying.
+                if ($objectId === null && ($succeeded || ! $answered)) {
                     continue;
                 }
 
                 $fields = array_keys($change->after ?? $change->before ?? []);
                 $after = $objectId === null ? null : $state($change->type, $objectId, $fields);
 
-                $store->complete($id, $succeeded ? ChangeStatus::Applied : ChangeStatus::Failed, $objectId, is_array($after) ? $after : null);
+                $this->completed($store, $id, $succeeded ? ChangeStatus::Applied : ChangeStatus::Failed, $objectId, is_array($after) ? $after : null);
             } catch (Throwable $error) {
-                // The write is made: failing the call now would have the model try it again.
-                error_log(sprintf('adi: change %d could not be read back (%s at %s:%d)', $id, $error::class, $error->getFile(), $error->getLine()));
+                $this->log($id, $error);
             }
         }
     }

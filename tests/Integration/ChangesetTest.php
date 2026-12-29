@@ -136,20 +136,41 @@ it('records what a failed write still changed', function (): void {
     expect($recorded->status)->toBe(ChangeStatus::Failed)->and($recorded->change->after)->toBe(['title' => 'After']);
 });
 
-it('does not write when the changeset cannot be written down', function (): void {
+it('does not write when the changeset cannot be written down', function (bool $foreseen): void {
     global $wpdb;
 
     $table = (new RunSchema($wpdb))->changesets();
     $break = static fn (string $query): string => str_starts_with($query, "INSERT INTO `{$table}`") ? 'broken query' : $query;
     add_filter('query', $break);
     $shown = $wpdb->suppress_errors(true);
-    $result = ($this->call)();
+    $result = ($this->call)(ability: $foreseen ? $this->ability : $this->plain);
     $wpdb->suppress_errors($shown);
     remove_filter('query', $break);
 
     expect($result->failed())->toBeTrue()
         ->and($this->ran)->toBe(0)
         ->and(get_post($this->post)?->post_title)->toBe('Before');
+})->with(['foreseen' => true, 'not foreseen' => false]);
+
+it('writes down a write it cannot foresee, and that it cannot be undone', function (): void {
+    ($this->call)(ability: $this->plain);
+    [$recorded] = $this->store->of($this->run->id);
+
+    expect($this->ran)->toBe(1)
+        ->and($recorded->status)->toBe(ChangeStatus::Applied)
+        ->and($recorded->ability)->toBe($this->plain)
+        ->and($recorded->change)->toBeNull()
+        ->and($recorded->reversible())->toBeFalse();
+});
+
+it('keeps apart two calls the provider gave no identifier, by their place', function (): void {
+    $gateway = new AbilityToolGateway($this->agents);
+
+    foreach ([0, 1] as $index) {
+        $gateway->execute((new ToolCall('', $this->ability, ['id' => $this->post, 'title' => "Title {$index}"]))->at(1, $index), $this->run);
+    }
+
+    expect(array_map(static fn ($one): array => [$one->position, $one->index, $one->rank], $this->store->of($this->run->id)))->toBe([[1, 0, 0], [1, 1, 0]]);
 });
 
 it('neither previews nor writes for an agent that lacks the right', function (): void {
@@ -188,5 +209,5 @@ it('erases the content of a changeset after its own retention, and keeps the res
         ->and($recorded->change->before)->toBeNull()
         ->and($recorded->change->after)->toBeNull()
         ->and($recorded->change->objectId)->toBe((string) $this->post)
-        ->and($recorded->beforeFingerprint)->toBe(Change::fingerprint(['title' => 'Before']));
+        ->and($recorded->beforeFingerprint)->toBeNull();
 });

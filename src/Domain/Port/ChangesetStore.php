@@ -8,6 +8,7 @@ use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Exception\RunStoreException;
+use Pollora\Adi\Domain\Tool\ToolCall;
 
 /**
  * Keeps what the writes of agents changed.
@@ -17,12 +18,13 @@ interface ChangesetStore
     /**
      * Write a change down before it is made, as applying.
      *
-     * @param  array<array-key, mixed>  $arguments
+     * @param  int  $rank  Which of the changes of the call.
+     * @param  Change|null  $change  Null when nobody can tell what the call changes: it cannot be undone.
      * @return int Its id.
      *
      * @throws RunStoreException When it could not be written: the change must then not be made.
      */
-    public function begin(string $runId, string $callId, string $ability, array $arguments, Change $change): int;
+    public function begin(string $runId, ToolCall $call, int $rank, ?Change $change): int;
 
     /**
      * Say how it went.

@@ -68,7 +68,7 @@ final class WpdbRunContent implements ChangeContent, RunContent
         ));
 
         foreach ($ids as $id) {
-            $this->write((string) $this->database->prepare("UPDATE %i SET arguments = '[]', before_state = '[]', after_state = '[]', redacted = 1 WHERE id = %d", $this->schema->changesets(), (int) $id));
+            $this->write((string) $this->database->prepare("UPDATE %i SET arguments = '[]', before_state = '[]', after_state = '[]', before_fingerprint = NULL, redacted = 1 WHERE id = %d", $this->schema->changesets(), (int) $id));
         }
 
         return count($ids) >= $limit;

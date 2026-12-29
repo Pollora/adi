@@ -11,6 +11,7 @@ use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Exception\RunStoreException;
 use Pollora\Adi\Domain\Port\ChangesetStore;
+use Pollora\Adi\Domain\Tool\ToolCall;
 use wpdb;
 
 /**
@@ -31,19 +32,22 @@ final class WpdbChangesetStore implements ChangesetStore
     /**
      * {@inheritDoc}
      */
-    public function begin(string $runId, string $callId, string $ability, array $arguments, Change $change): int
+    public function begin(string $runId, ToolCall $call, int $rank, ?Change $change): int
     {
         $inserted = $this->database->insert($this->schema->changesets(), [
             'run_id' => $runId,
-            'call_id' => substr($callId, 0, 191),
-            'ability' => $ability,
-            'arguments' => Json::encode($arguments),
-            'object_type' => $change->type,
-            'object_id' => $change->objectId,
-            'before_state' => Json::encode(['state' => $change->before]),
-            'after_state' => Json::encode(['state' => $change->after]),
-            'before_fingerprint' => Change::fingerprint($change->before),
-            'reversible' => (int) $change->reversible,
+            'call_id' => substr($call->id, 0, 191),
+            'message_seq' => $call->position,
+            'call_index' => $call->index,
+            'change_rank' => $rank,
+            'ability' => $call->ability,
+            'arguments' => Json::encode($call->arguments),
+            'object_type' => $change->type ?? '',
+            'object_id' => $change?->objectId,
+            'before_state' => Json::encode(['state' => $change?->before]),
+            'after_state' => Json::encode(['state' => $change?->after]),
+            'before_fingerprint' => $change instanceof Change ? Change::fingerprint($change->before) : null,
+            'reversible' => (int) ($change->reversible ?? false),
             'status' => ChangeStatus::Applying->value,
             'created_at' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
         ]);
@@ -103,16 +107,19 @@ final class WpdbChangesetStore implements ChangesetStore
             (int) $row['id'],
             (string) $row['run_id'],
             (string) $row['call_id'],
+            $row['message_seq'] === null ? null : (int) $row['message_seq'],
+            $row['call_index'] === null ? null : (int) $row['call_index'],
+            (int) $row['change_rank'],
             (string) $row['ability'],
             $arguments,
-            new Change(
+            (string) $row['object_type'] === '' ? null : new Change(
                 (string) $row['object_type'],
                 $row['object_id'] === null ? null : (string) $row['object_id'],
                 $before['state'] ?? null,
                 $after['state'] ?? null,
                 (bool) $row['reversible'],
             ),
-            (string) $row['before_fingerprint'],
+            $row['before_fingerprint'] === null ? null : (string) $row['before_fingerprint'],
             ChangeStatus::from((string) $row['status']),
             new DateTimeImmutable((string) $row['created_at'], new DateTimeZone('UTC')),
         );

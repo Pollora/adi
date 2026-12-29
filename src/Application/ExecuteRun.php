@@ -536,7 +536,7 @@ final readonly class ExecuteRun
                 ! $call->readable => ToolResult::failure($call, 'The arguments of this call could not be read.'),
                 ! $tool instanceof ToolDefinition => ToolResult::failure($call, 'This ability is not available to this agent.'),
                 $agent->policy->dryRun && $tool->effect !== ToolEffect::Reads => ToolResult::success($call, ['dry_run' => true, 'done' => false]),
-                default => $this->tools->execute($call, $run),
+                default => $this->tools->execute($call->at($position, $index), $run),
             };
 
             $this->record($run, RunEventType::ToolCalled, $where + ($result->failed() ? ['error' => $result->error] : ['content' => $result->content]));
