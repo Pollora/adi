@@ -562,6 +562,7 @@ final class AbilityToolGateway implements ChangesetApplication, PublicationCheck
      */
     private function performed(WP_Ability $ability, ToolCall $call, mixed $input, ChangesetStore $store, array $recorded): ToolResult
     {
+        $this->keepRevisions($recorded);
         $result = null;
         $answered = false;
 
@@ -574,6 +575,33 @@ final class AbilityToolGateway implements ChangesetApplication, PublicationCheck
         }
 
         return $this->result($call, $result);
+    }
+
+    /**
+     * Keep a WordPress revision of each post about to change: a post never updated has
+     * none of what it first held. One that cannot be made does not stop the write.
+     *
+     * @param  array<int, Change>  $recorded
+     */
+    private function keepRevisions(array $recorded): void
+    {
+        $posts = [];
+
+        foreach ($recorded as $change) {
+            if ($change->type === 'post' && $change->objectId !== null && $change->before !== null) {
+                $posts[(int) $change->objectId] = true;
+            }
+        }
+
+        foreach (array_keys($posts) as $post) {
+            try {
+                if (function_exists('wp_save_post_revision')) {
+                    wp_save_post_revision($post);
+                }
+            } catch (Throwable $error) {
+                error_log(sprintf('adi: no revision of post %d could be kept (%s)', $post, $error::class));
+            }
+        }
     }
 
     /**
