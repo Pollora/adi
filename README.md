@@ -73,7 +73,7 @@ A call goes through when the agent declares the ability and the ability accepts 
 ```php
 global $wpdb;
 
-(new LedgerSchema($wpdb))->install(); // on activation, or when your code boots
+(new LedgerSchema($wpdb))->install(); // when your code boots: an update does not fire activation
 
 $ledger = new WpdbBudgetLedger($wpdb, siteMonthly: Money::of(100));
 $prices = new ConfiguredPricingSource(['anthropic/some-model' => ['input' => 3, 'output' => 15]]);
@@ -86,12 +86,12 @@ The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress co
 
 ## Storing runs
 
-`WpdbRunStore`, `WpdbRunJournal`, `WpdbConversationStore` and `WpdbApprovalStore` keep the state of each run, what happened during it, what was said and what was approved, in four tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. Nothing is purged yet.
+`WpdbRunStore`, `WpdbRunJournal`, `WpdbConversationStore` and `WpdbApprovalStore` keep the state of each run, what happened during it, what was said and what was approved, in four tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. What they hold is erased after a while (see below).
 
 ```php
 global $wpdb;
 
-(new RunSchema($wpdb))->install(); // on activation, or when your code boots
+(new RunSchema($wpdb))->install(); // when your code boots: an update does not fire activation
 ```
 
 ### Watching runs
@@ -107,6 +107,20 @@ add_action('pollora/adi/approval_requested', function (RunEvent $event): void {
 ```
 
 A listener runs inside the worker that carries the run, so it should be quick. One that fails is logged and the run goes on. A run that was just queued is not announced yet.
+
+### What is kept, and for how long
+
+Inputs, the conversation, what each call was given and answered, the reason a run ended and the comment of a decision are erased 30 days after the run ended. The runs, their facts, their cost and tokens, and who decided what stay. A run that waits for a person loses nothing.
+
+```php
+$retention = new Retention(days: 30, redacted: false);
+$journal = new RedactedRunJournal(new ObservedRunJournal(new WpdbRunJournal($wpdb), new HookObserver), $retention);
+$purgeRuns = new PurgeRuns(new WpdbRunContent($wpdb), $retention); // RunScheduler runs it every five minutes
+```
+
+With `redacted: true`, for a site that handles personal data, neither the journal nor the hooks are given any content, and what a run needed to go on (inputs, conversation, arguments waiting for approval) is erased at the first purge after it ended. It is still sent to the model: which provider may receive personal data is what the router decides.
+
+Erasing is not undone, and backups of the database keep what they held. A run is still never started twice: the key that tells so stays.
 
 ## Calling a model
 
@@ -125,7 +139,7 @@ $run = (new StartRun($agents, $runs, $dispatcher, $killSwitch))->start('seo-writ
 `RunScheduler` listens for the runs `WordPressDispatcher` sends, to Action Scheduler when it is there and to WP-Cron otherwise:
 
 ```php
-(new RunScheduler(fn () => $executeRun, fn () => $sweepRuns))->register(); // when your code boots
+(new RunScheduler(fn () => $executeRun, fn () => $sweepRuns, fn () => $purgeRuns))->register(); // when your code boots
 ```
 
 Every five minutes `SweepRuns` sends again the runs still queued, and fails those silent for longer than they may last, naming the calls whose outcome is unknown. A run that lost its process is not started again. Both rest on WP-Cron: on a quiet site, or with `DISABLE_WP_CRON`, call `wp-cron.php` from a system cron. A run holds its worker for as long as it lasts, so the other tasks of the same queue wait behind it. An agent runs three runs at once at most (`limits(maxConcurrentRuns: …)`): the others stay queued, and the sweep sends them again five minutes later or more, the longest unsent first. With a backlog, a run may wait through several sweeps after a place is free.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ExecuteRun;
+use Pollora\Adi\Application\PurgeRuns;
 use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\SweepRuns;
 use Pollora\Adi\Domain\Agent\Trigger;
@@ -22,6 +23,7 @@ use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
+use Pollora\Adi\Infrastructure\WordPress\WpdbRunContent;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
@@ -75,6 +77,7 @@ beforeEach(function (): void {
             new WpdbApprovalStore($wpdb),
         ),
         static fn (): SweepRuns => new SweepRuns($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WordPressDispatcher, new SettleRun(new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WpdbApprovalStore($wpdb), new WordPressDispatcher)),
+        static fn (): PurgeRuns => new PurgeRuns(new WpdbRunContent($wpdb)),
     );
     $this->scheduler->register();
 });
@@ -82,6 +85,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     remove_all_actions(RunScheduler::EXECUTE_HOOK);
     remove_all_actions(RunScheduler::SWEEP_HOOK);
+    remove_all_actions(RunScheduler::PURGE_HOOK);
     wp_unschedule_hook(RunScheduler::EXECUTE_HOOK);
     $this->scheduler->unschedule();
 });
@@ -93,6 +97,26 @@ it('plans the sweep every five minutes, once', function (): void {
 
     expect($event)->not->toBeFalse()
         ->and($event->interval)->toBe(300);
+});
+
+it('plans the purge once, erases when its event fires, and clears it', function (): void {
+    global $wpdb;
+
+    $this->scheduler->register();
+    $monthsAgo = new DateTimeImmutable('-60 days');
+    $old = orphanRun($monthsAgo);
+    $runs = new WpdbRunStore($wpdb);
+    $runs->update($old->become(RunStatus::Cancelled, $monthsAgo, 'Why.'));
+
+    expect(wp_get_scheduled_event(RunScheduler::PURGE_HOOK)->interval)->toBe(300);
+
+    do_action(RunScheduler::PURGE_HOOK);
+
+    expect($runs->find($old->id)->reason)->toBeNull();
+
+    $this->scheduler->unschedule();
+
+    expect(wp_next_scheduled(RunScheduler::PURGE_HOOK))->toBeFalse();
 });
 
 it('sends each run to WP-Cron once, and carries it when the event fires', function (): void {

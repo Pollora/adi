@@ -12,7 +12,7 @@ use wpdb;
  */
 final class RunSchema
 {
-    private const string VERSION = '2';
+    private const string VERSION = '3';
 
     private const string VERSION_OPTION = 'pollora_adi_runs_version';
 
@@ -52,11 +52,13 @@ final class RunSchema
                 changed_at datetime NOT NULL,
                 reason text DEFAULT NULL,
                 revision bigint(20) unsigned NOT NULL DEFAULT 0,
+                purged tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY  (id),
                 UNIQUE KEY idempotency_key (idempotency_key),
                 KEY status_changed (status, changed_at),
                 KEY agent_status (agent_id, status),
-                KEY queued_at (queued_at)
+                KEY queued_at (queued_at),
+                KEY retention (purged, status, changed_at)
             ) ENGINE=InnoDB %s;',
             $this->runs(),
             $collate,
@@ -69,9 +71,11 @@ final class RunSchema
                 type varchar(32) NOT NULL,
                 happened_at datetime NOT NULL,
                 details longtext NOT NULL,
+                redacted tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY  (id),
                 KEY run_id (run_id),
-                KEY happened_at (happened_at)
+                KEY happened_at (happened_at),
+                KEY retention (redacted, run_id)
             ) ENGINE=InnoDB %s;',
             $this->events(),
             $collate,
@@ -103,9 +107,11 @@ final class RunSchema
                 decided_at datetime DEFAULT NULL,
                 comment text DEFAULT NULL,
                 editorial_owner bigint(20) unsigned DEFAULT NULL,
+                redacted tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY  (id),
                 UNIQUE KEY call_place (run_id, message_seq, call_index),
-                KEY decision (approved, requested_at)
+                KEY decision (approved, requested_at),
+                KEY retention (redacted, run_id)
             ) ENGINE=InnoDB %s;',
             $this->approvals(),
             $collate,
@@ -115,6 +121,13 @@ final class RunSchema
         foreach ([$this->runs(), $this->events(), $this->messages(), $this->approvals()] as $table) {
             if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
                 throw RunStoreException::missingTable($table);
+            }
+        }
+
+        // A table that was there may not have taken its new column: without it, nothing would ever be purged.
+        foreach ([$this->runs() => 'purged', $this->events() => 'redacted', $this->approvals() => 'redacted'] as $table => $column) {
+            if ($this->database->get_var($this->database->prepare('SHOW COLUMNS FROM %i LIKE %s', $table, $column)) !== $column) {
+                throw RunStoreException::missingColumn($table, $column);
             }
         }
 

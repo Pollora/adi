@@ -34,4 +34,12 @@ final class RunStoreException extends RuntimeException
     {
         return new self(sprintf('The run table "%s" could not be created.', $table));
     }
+
+    /**
+     * A table could not be brought up to date.
+     */
+    public static function missingColumn(string $table, string $column): self
+    {
+        return new self(sprintf('The column "%s" could not be added to the run table "%s".', $column, $table));
+    }
 }
