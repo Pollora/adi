@@ -73,7 +73,7 @@ A call goes through when the agent declares the ability and the ability accepts 
 ```php
 global $wpdb;
 
-(new LedgerSchema($wpdb))->install(); // on activation, or when your code boots
+(new LedgerSchema($wpdb))->install(); // when your code boots: an update does not fire activation
 
 $ledger = new WpdbBudgetLedger($wpdb, siteMonthly: Money::of(100));
 $prices = new ConfiguredPricingSource(['anthropic/some-model' => ['input' => 3, 'output' => 15]]);
@@ -91,7 +91,7 @@ The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress co
 ```php
 global $wpdb;
 
-(new RunSchema($wpdb))->install(); // on activation, or when your code boots
+(new RunSchema($wpdb))->install(); // when your code boots: an update does not fire activation
 ```
 
 ### Watching runs

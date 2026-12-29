@@ -99,6 +99,26 @@ it('plans the sweep every five minutes, once', function (): void {
         ->and($event->interval)->toBe(300);
 });
 
+it('plans the purge once, erases when its event fires, and clears it', function (): void {
+    global $wpdb;
+
+    $this->scheduler->register();
+    $monthsAgo = new DateTimeImmutable('-60 days');
+    $old = orphanRun($monthsAgo);
+    $runs = new WpdbRunStore($wpdb);
+    $runs->update($old->become(RunStatus::Cancelled, $monthsAgo, 'Why.'));
+
+    expect(wp_get_scheduled_event(RunScheduler::PURGE_HOOK)->interval)->toBe(300);
+
+    do_action(RunScheduler::PURGE_HOOK);
+
+    expect($runs->find($old->id)->reason)->toBeNull();
+
+    $this->scheduler->unschedule();
+
+    expect(wp_next_scheduled(RunScheduler::PURGE_HOOK))->toBeFalse();
+});
+
 it('sends each run to WP-Cron once, and carries it when the event fires', function (): void {
     [$first, $second] = [orphanRun(new DateTimeImmutable), orphanRun(new DateTimeImmutable)];
     $dispatcher = new WordPressDispatcher;

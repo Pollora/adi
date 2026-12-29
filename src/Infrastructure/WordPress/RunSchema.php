@@ -124,6 +124,13 @@ final class RunSchema
             }
         }
 
+        // A table that was there may not have taken its new column: without it, nothing would ever be purged.
+        foreach ([$this->runs() => 'purged', $this->events() => 'redacted', $this->approvals() => 'redacted'] as $table => $column) {
+            if ($this->database->get_var($this->database->prepare('SHOW COLUMNS FROM %i LIKE %s', $table, $column)) !== $column) {
+                throw RunStoreException::missingColumn($table, $column);
+            }
+        }
+
         update_option(self::VERSION_OPTION, self::VERSION);
     }
 

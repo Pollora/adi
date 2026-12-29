@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Exception\RunStoreException;
 use Pollora\Adi\Domain\Model\Message;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
@@ -98,16 +99,40 @@ it('erases later what a worker wrote after the run was purged', function (): voi
     expect(held($this, $run->id))->not->toContain('a@example.com');
 });
 
-it('brings tables of the previous version up to date', function (): void {
+/** The tables as version 2 left them. */
+function previousTables(RunSchema $schema): void
+{
     global $wpdb;
-
-    $schema = new RunSchema($wpdb);
 
     foreach ([$schema->runs() => 'purged', $schema->events() => 'redacted', $schema->approvals() => 'redacted'] as $table => $column) {
         $wpdb->query($wpdb->prepare('ALTER TABLE %i DROP KEY retention, DROP COLUMN %i', $table, $column));
     }
 
     update_option('pollora_adi_runs_version', '2');
+}
+
+it('does not take for done an update the database refused', function (): void {
+    global $wpdb;
+
+    $schema = new RunSchema($wpdb);
+    previousTables($schema);
+    $refuse = static fn (string $query): string => str_starts_with($query, 'ALTER TABLE') ? 'SELECT 1' : $query;
+    add_filter('query', $refuse);
+
+    try {
+        expect(fn () => $schema->install())->toThrow(RunStoreException::class)
+            ->and(get_option('pollora_adi_runs_version'))->toBe('2');
+    } finally {
+        remove_filter('query', $refuse);
+        $schema->install();
+    }
+});
+
+it('brings tables of the previous version up to date', function (): void {
+    global $wpdb;
+
+    $schema = new RunSchema($wpdb);
+    previousTables($schema);
     $schema->install();
     $run = filledRun($this, RunStatus::Completed, '2026-01-01 00:00:00 UTC');
     purge($this->content, '2026-02-01 00:00:00 UTC');
