@@ -6,7 +6,7 @@
 
 Autonomous AI agents for WordPress and Pollora. Agents are declared in code, run in the background under a dedicated user, stay within a budget, and leave a trace of every action. The ones that write ask a human first when they should.
 
-> **Status: in development.** Nothing is released yet. Agents can be declared, run by your code and tested; no trigger starts them yet. The work is planned in five lots; follow them through the [milestones](https://github.com/Pollora/adi/milestones) and the epic issues.
+> **Status: in development.** Nothing is released yet. Agents can be declared, started by your code, an action, a schedule or the command line, approved and tested. The work is planned in five lots; follow them through the [milestones](https://github.com/Pollora/adi/milestones) and the epic issues.
 
 > Part of [Pollora](https://pollora.dev), the Laravel framework for WordPress. The name comes from the ADI, the *Autonomous Drone Insects* of *Black Mirror* — bees, like everything in Pollora. Ours are designed not to be hijacked.
 
