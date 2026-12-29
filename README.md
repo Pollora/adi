@@ -128,7 +128,7 @@ Erasing is not undone, and backups of the database keep what they held. A run is
 
 ## Running an agent
 
-`StartRun` admits the work a trigger asks for and hands it to a `Dispatcher`; `ExecuteRun` then carries it, in the background, through the model and its tools. No trigger ships yet: nothing starts by itself.
+`StartRun` admits the work a trigger asks for and hands it to a `Dispatcher`; `ExecuteRun` then carries it, in the background, through the model and its tools. Nothing starts by itself unless you register the triggers (see below).
 
 ```php
 $run = (new StartRun($agents, $runs, $dispatcher, $killSwitch))->start('seo-writer', Trigger::manual(), ['post' => 42]);
@@ -155,6 +155,33 @@ $stop->resume('seo-writer');
 A stopped agent refuses new runs, the runs waiting for a worker or an approval are cancelled, and a running one stops before its next model call or tool call. The two levels are independent: `resume()` does not restart an agent stopped by name. Cancelled runs are not restarted, and they keep their idempotency key: to ask for the same work again, pass a new `occurrence`.
 
 `ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits (see below). A dry run executes only the abilities that read. An agent with `#[Output(SeoReport::class)]` completes only when its answer is JSON with exactly the public properties of that class: strings, numbers, booleans, backed enums, objects, and arrays whose items are named by `#[ListOf(...)]`. adi checks the answer itself, whatever the provider does with the schema; no real provider has been tried yet. Agents declaring another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
+
+## Triggers
+
+Declare what starts an agent, with attributes or with `on(Trigger::…)`, then register once when your code boots:
+
+```php
+#[Agent('seo-writer')]
+#[OnAction('transition_post_status', when: 'publish')]
+#[OnSchedule('daily')]
+#[OnCommand]
+final class SeoWriter extends BaseAgent { /* … */ }
+
+$start = fn () => new StartRun($agents, $runs, new WordPressDispatcher, $killSwitch);
+
+(new Triggers($agents, $start))->register();    // actions and schedules
+(new RunCommand($agents, $start))->register();  // wp adi run
+```
+
+A trigger only queues a run: no model is called in the request. Agents are bound at the end of `init`, so an action that fires earlier is not heard. An agent that is stopped or broken is skipped, and the request goes on.
+
+**Actions.** The run is told the name of the hook and, for each argument, only a number, a boolean or the type and id of a WordPress object. A string is kept only when it names a post status, a post type or a taxonomy of the site, or is the value of `when`: nothing tells a password or a key from another string. The agent reads what it needs through an ability, which checks its rights. `when` compares with the first argument: `publish` on `transition_post_status` also matches every later update of a published post. One run is started per request for the same hook and the same captured arguments: two calls that differ only in what is left out count as one. With the block editor and classic meta boxes, one save sends a second request, which can start a second run. Revisions, autosaves and auto-drafts are ignored, and so is whatever happens while an agent works, so that an agent does not start itself. What an agent leaves to be done later, such as a post it scheduled, can still start it: the monthly budget is the limit there. Actions that hand over a credential, such as `password_reset`, are refused.
+
+A run started by an action or a schedule acts with the rights of the agent alone, whoever caused it. **Bound to a public action, such as a new comment, an agent can be started by any visitor**: give it a monthly budget, and only the abilities that this can safely reach.
+
+**Schedules** use WP-Cron, with its recurrences. The first run comes one interval after the schedule is planned. An agent that no longer asks for one has its event removed when it next fires; `$triggers->unschedule()` removes them all.
+
+**Command.** `wp adi run seo-writer --input='{"post":42}'` queues a run of an agent that declares `#[OnCommand]`. With `--user`, the run is also bounded by the rights of that user.
 
 ## Approving what an agent asks
 
