@@ -192,3 +192,15 @@ it('proposes nothing where changes cannot be kept', function (): void {
     expect(($this->simulate)()->error)->toContain('cannot keep')
         ->and($this->ability->executions)->toBe([]);
 });
+
+it('makes nothing of what another process took', function (): void {
+    ($this->changing)(postChange('7', ['title' => 'Old'], ['title' => 'A']));
+    ($this->simulate)();
+    $this->store->claimable = false;
+
+    $result = (new AbilityToolGateway($this->agents, changesets: $this->store))
+        ->apply(new ToolCall('1', 'site/write', ['title' => 'A'], position: 1, index: 0), $this->run, $this->store->changes);
+
+    expect($result->error)->toContain('no longer waiting')
+        ->and($this->ability->executions)->toBe([]);
+});

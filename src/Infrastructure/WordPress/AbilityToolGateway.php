@@ -8,7 +8,9 @@ use Closure;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
+use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
+use Pollora\Adi\Domain\Port\ChangesetApplication;
 use Pollora\Adi\Domain\Port\ChangesetStore;
 use Pollora\Adi\Domain\Port\PendingChangesets;
 use Pollora\Adi\Domain\Port\PublicationCheck;
@@ -61,10 +63,12 @@ use WP_User;
  * A dry run only calls preview(), and keeps what it says as pending changes. A write
  * that could not be undone is not proposed.
  */
-final class AbilityToolGateway implements PublicationCheck, Simulation, ToolGateway
+final class AbilityToolGateway implements ChangesetApplication, PublicationCheck, Simulation, ToolGateway
 {
     /** Statuses a visitor never sees. Any other one, known or not, is taken for a publication. */
     private const array HIDDEN_STATUSES = ['', 'auto-draft', 'draft', 'inherit', 'pending', 'trash'];
+
+    private const string CHANGED = 'What it would change is not what was proposed: the site changed since the simulation, or an earlier change did. Simulate again.';
 
     private const string NOT_SIMULABLE = 'This call cannot be simulated, since it could not be undone. Nothing was done.';
 
@@ -165,6 +169,98 @@ final class AbilityToolGateway implements PublicationCheck, Simulation, ToolGate
         } catch (Throwable) {
             return true;
         }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function refusal(ToolCall $call, Run $run, array $proposed): ?string
+    {
+        return $this->guarded($call, $run, function (WP_Ability $ability, mixed $input) use ($call, $proposed): ToolResult {
+            $changes = $this->stillProposed($ability, $input, $proposed);
+
+            return is_string($changes) ? ToolResult::failure($call, $changes) : ToolResult::success($call, null);
+        })->error;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function apply(ToolCall $call, Run $run, array $proposed): ToolResult
+    {
+        return $this->guarded($call, $run, function (WP_Ability $ability, mixed $input) use ($call, $proposed): ToolResult {
+            $changes = $this->stillProposed($ability, $input, $proposed);
+            $store = $this->changesetStore();
+
+            if (is_string($changes)) {
+                return ToolResult::failure($call, $changes);
+            }
+
+            if (! $store instanceof PendingChangesets || ! $store->claim(array_map(static fn (RecordedChange $change): int => $change->id, $proposed))) {
+                return ToolResult::failure($call, 'This change is no longer waiting to be applied.');
+            }
+
+            $recorded = [];
+
+            foreach ($proposed as $rank => $change) {
+                $recorded[$change->id] = $changes[$rank];
+            }
+
+            return $this->performed($ability, $call, $input, $store, $recorded);
+        });
+    }
+
+    /**
+     * What the call would change now, when it is what was proposed; otherwise why not.
+     *
+     * @param  non-empty-list<RecordedChange>  $proposed
+     * @return list<Change>|string
+     */
+    private function stillProposed(WP_Ability $ability, mixed $input, array $proposed): array|string
+    {
+        if (! $this->previews($ability) || ! $this->restores($ability)) {
+            return 'It could not be undone any more.';
+        }
+
+        $changes = $this->plan($ability, $input);
+
+        if ($changes instanceof WP_Error) {
+            return sprintf('The ability refused (%s).', (string) $changes->get_error_code());
+        }
+
+        if (is_string($changes)) {
+            return $changes;
+        }
+
+        if ($changes === null || count($changes) !== count($proposed)) {
+            return self::CHANGED;
+        }
+
+        foreach ($proposed as $rank => $recorded) {
+            $was = $recorded->change;
+            $is = $changes[$rank];
+
+            // Both sides: before tells the object did not move, after that what runs is what was read.
+            if (! $was instanceof Change || ! $is->reversible || $is->type !== $was->type || $is->objectId !== $was->objectId
+                || $this->stored($is->before) !== $this->stored($was->before) || $this->stored($is->after) !== $this->stored($was->after)) {
+                return self::CHANGED;
+            }
+        }
+
+        return $changes;
+    }
+
+    /**
+     * The fingerprint of a state as it reads once stored.
+     *
+     * @param  array<array-key, mixed>|null  $state
+     */
+    private function stored(?array $state): string
+    {
+        /** @var array{state: array<array-key, mixed>|null} $read */
+        $read = Json::decode(Json::encode(['state' => $state]));
+
+        return Change::fingerprint($read['state']);
     }
 
     /**
@@ -454,6 +550,16 @@ final class AbilityToolGateway implements PublicationCheck, Simulation, ToolGate
             throw $error;
         }
 
+        return $this->performed($ability, $call, $input, $store, $recorded);
+    }
+
+    /**
+     * Run the ability for changes already written down, and read them back.
+     *
+     * @param  array<int, Change>  $recorded  By the id of their record.
+     */
+    private function performed(WP_Ability $ability, ToolCall $call, mixed $input, ChangesetStore $store, array $recorded): ToolResult
+    {
         $result = null;
         $answered = false;
 

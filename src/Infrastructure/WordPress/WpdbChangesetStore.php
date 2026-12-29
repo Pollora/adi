@@ -74,6 +74,8 @@ final class WpdbChangesetStore implements PendingChangesets
             'status' => $status->value,
             'object_id' => $objectId,
             'after_state' => Json::encode(['state' => $after]),
+            // A purge may have erased it while it was made: what is written here is erased by the next one.
+            'redacted' => 0,
         ];
         $updated = $this->database->update($this->schema->changesets(), $row, ['id' => $id], $this->formats($row), ['%d']);
 
@@ -96,6 +98,40 @@ final class WpdbChangesetStore implements PendingChangesets
         }
 
         return array_values(array_map($this->read(...), (array) $rows));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * One statement: of two processes, the database lets one take them.
+     */
+    public function claim(array $ids): bool
+    {
+        $claimed = $this->database->query((string) $this->database->prepare(
+            'UPDATE %i SET status = %s WHERE status = %s AND id IN ('.implode(', ', array_fill(0, count($ids), '%d')).')',
+            $this->schema->changesets(),
+            ChangeStatus::Applying->value,
+            ChangeStatus::Pending->value,
+            ...$ids,
+        ));
+
+        if ($claimed === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
+
+        if ($claimed === count($ids)) {
+            return true;
+        }
+
+        // Some were discarded meanwhile, and another process would have taken all or none: those
+        // taken here are never made.
+        if ($claimed > 0) {
+            foreach ($ids as $id) {
+                $this->database->update($this->schema->changesets(), ['status' => ChangeStatus::Failed->value], ['id' => $id, 'status' => ChangeStatus::Applying->value], ['%s'], ['%d', '%s']);
+            }
+        }
+
+        return false;
     }
 
     private function add(string $runId, ToolCall $call, int $rank, ?Change $change, ChangeStatus $status): int

@@ -24,6 +24,8 @@ final class PendingChangesetsInMemory implements PendingChangesets
     /** How many proposals are taken before the next one fails. */
     public int $room = PHP_INT_MAX;
 
+    public bool $claimable = true;
+
     public function begin(string $runId, ToolCall $call, int $rank, ?Change $change): int
     {
         throw RunStoreException::writeFailed('A dry run makes no change.');
@@ -49,6 +51,11 @@ final class PendingChangesetsInMemory implements PendingChangesets
     public function discard(array $ids): void
     {
         $this->discarded = [...$this->discarded, ...$ids];
+    }
+
+    public function claim(array $ids): bool
+    {
+        return $this->claimable;
     }
 
     public function of(string $runId): array

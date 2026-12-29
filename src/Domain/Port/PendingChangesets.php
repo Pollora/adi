@@ -31,4 +31,13 @@ interface PendingChangesets extends ChangesetStore
      * @throws RunStoreException
      */
     public function discard(array $ids): void;
+
+    /**
+     * Take pending changes to apply them, as applying: all of them or none, and only once.
+     *
+     * @param  non-empty-list<int>  $ids
+     *
+     * @throws RunStoreException
+     */
+    public function claim(array $ids): bool;
 }
