@@ -280,3 +280,45 @@ it('writes nothing when the budget ran out during the wait', function (): void {
     expect(($this->execute)($run->id))->toBe(RunStatus::BudgetExceeded)
         ->and($this->doubles->executed)->toBe([]);
 });
+
+it('takes no decision from a person without the right, and leaves the call waiting', function (): void {
+    ($this->stopped)(($this->delete)());
+    [$request] = ($this->pending)();
+    $events = count($this->doubles->events);
+    $this->doubles->withoutRight = [5];
+
+    expect(fn () => ($this->decide)()->approve($request->id, 5))->toThrow(ApprovalException::class, 'no right')
+        ->and(fn () => ($this->decide)()->refuse($request->id, 5))->toThrow(ApprovalException::class, 'no right')
+        ->and(fn () => ($this->decide)()->approve('unknown', 5))->toThrow(ApprovalException::class, 'no right')
+        ->and($this->approvals->find($request->id)?->approved)->toBeNull()
+        ->and($this->doubles->events)->toHaveCount($events);
+});
+
+it('keeps whoever asked for a run from approving it with four eyes, not from refusing it', function (): void {
+    $this->doubles->answers = [RunDoubles::says('', ($this->delete)()), RunDoubles::says()];
+    $run = (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
+        ->start('writer', Trigger::manual(), initiatedBy: 5);
+    ($this->execute)($run->id);
+    [$request] = ($this->pending)();
+    $fourEyes = new DecideApproval($this->doubles, $this->doubles, $this->approvals, $this->doubles, ($this->settlement)(), fn () => $this->clock, fourEyes: true);
+
+    expect(fn () => $fourEyes->approve($request->id, 5))->toThrow(ApprovalException::class, 'another person')
+        ->and($this->approvals->find($request->id)?->approved)->toBeNull();
+
+    $fourEyes->refuse($request->id, 5);
+
+    expect($this->doubles->runs[$run->id]->status)->toBe(RunStatus::Cancelled);
+});
+
+it('lets another person approve with four eyes, and anyone when nobody asked for the run', function (?int $initiator): void {
+    $this->doubles->answers = [RunDoubles::says('', ($this->delete)()), RunDoubles::says()];
+    $run = (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))
+        ->start('writer', Trigger::manual(), initiatedBy: $initiator);
+    ($this->execute)($run->id);
+    [$request] = ($this->pending)();
+
+    (new DecideApproval($this->doubles, $this->doubles, $this->approvals, $this->doubles, ($this->settlement)(), fn () => $this->clock, fourEyes: true))
+        ->approve($request->id, 6);
+
+    expect($this->approvals->find($request->id)?->approved)->toBeTrue();
+})->with(['asked by another' => 5, 'asked by nobody' => null]);

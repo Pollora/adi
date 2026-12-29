@@ -19,8 +19,8 @@ use Pollora\Adi\Domain\Run\RunStatus;
 /**
  * A person approves or refuses one call.
  *
- * Whether this person may decide is checked by the caller, as for the kill
- * switch: give the id of the user who is asking, never one they sent.
+ * Give the id of the user who is asking, never one they sent: it is that user
+ * whose right to decide is checked.
  */
 final readonly class DecideApproval
 {
@@ -29,6 +29,7 @@ final readonly class DecideApproval
 
     /**
      * @param  (Closure(): DateTimeImmutable)|null  $now  The clock.
+     * @param  bool  $fourEyes  Whoever asked for a run cannot approve its calls; refusing them stays open.
      */
     public function __construct(
         private RunStore $runs,
@@ -37,6 +38,7 @@ final readonly class DecideApproval
         private Reviewers $reviewers,
         private SettleRun $settlement,
         ?Closure $now = null,
+        private bool $fourEyes = false,
     ) {
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable;
     }
@@ -68,18 +70,29 @@ final readonly class DecideApproval
      */
     private function decide(string $approvalId, bool $approved, int $userId, string $comment): void
     {
+        if (! $this->reviewers->isPerson($userId)) {
+            throw ApprovalException::notAPerson($userId);
+        }
+
+        // Before looking the request up: who may not decide learns nothing about it.
+        if (! $this->reviewers->mayApprove($userId)) {
+            throw ApprovalException::notAllowed($userId);
+        }
+
         $approval = $this->approvals->find($approvalId);
 
         if (! $approval instanceof Approval) {
             throw ApprovalException::unknown($approvalId);
         }
 
-        if (! $this->reviewers->isPerson($userId)) {
-            throw ApprovalException::notAPerson($userId);
+        $run = $this->runs->find($approval->runId);
+
+        if ($run?->status !== RunStatus::AwaitingApproval) {
+            throw ApprovalException::runNotWaiting($approval->runId);
         }
 
-        if ($this->runs->find($approval->runId)?->status !== RunStatus::AwaitingApproval) {
-            throw ApprovalException::runNotWaiting($approval->runId);
+        if ($approved && $this->fourEyes && $run->initiatedBy === $userId) {
+            throw ApprovalException::ownRequest($userId);
         }
 
         if (! $this->approvals->decide($approvalId, $approved, $userId, ($this->now)(), $comment, $approved ? $userId : null)) {

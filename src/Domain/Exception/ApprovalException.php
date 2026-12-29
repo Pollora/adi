@@ -21,6 +21,16 @@ final class ApprovalException extends RuntimeException
         return new self(sprintf('User %d cannot decide: a decision is taken by a person.', $userId));
     }
 
+    public static function notAllowed(int $userId): self
+    {
+        return new self(sprintf('User %d has no right to decide what an agent asks.', $userId));
+    }
+
+    public static function ownRequest(int $userId): self
+    {
+        return new self(sprintf('User %d asked for this run: another person has to approve it.', $userId));
+    }
+
     public static function runNotWaiting(string $runId): self
     {
         return new self(sprintf('Run "%s" no longer waits for a decision.', $runId));

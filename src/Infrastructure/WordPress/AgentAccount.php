@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pollora\Adi\Infrastructure\WordPress;
 
+use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
 use Pollora\Adi\Domain\Port\Reviewers;
 use WP_Error;
@@ -17,7 +18,8 @@ use WP_User;
  * one agent never holds what another was given, and every ability still checks it.
  *
  * Nobody signs in with it: its password is random and kept nowhere, its address
- * cannot receive mail, and register() closes the other ways in.
+ * cannot receive mail, and register() closes the other ways in. It also keeps
+ * the rights on agents from those users, whatever role they are given.
  */
 final class AgentAccount implements Reviewers
 {
@@ -34,13 +36,14 @@ final class AgentAccount implements Reviewers
     private const string MARKER = 'pollora_adi_agent';
 
     /**
-     * Refuse sign-in, password reset and application passwords to agent users.
+     * Refuse sign-in, password reset, application passwords and rights on agents to agent users.
      */
     public function register(): void
     {
         add_filter('wp_authenticate_user', $this->refuseSignIn(...), 100);
         add_filter('allow_password_reset', $this->refuseFor(...), 100, 2);
         add_filter('wp_is_application_passwords_available_for_user', $this->refuseApplicationPassword(...), 100, 2);
+        add_filter('user_has_cap', $this->withoutRightsOnAgents(...), 100, 4);
     }
 
     /**
@@ -49,6 +52,22 @@ final class AgentAccount implements Reviewers
     public function isPerson(int $userId): bool
     {
         return $userId > 0 && get_userdata($userId) !== false && ! $this->isAgent($userId);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function mayApprove(int $userId): bool
+    {
+        return $this->may($userId, Capability::Approve);
+    }
+
+    /**
+     * Whether this is a person who holds a right on agents.
+     */
+    public function may(int $userId, Capability $capability): bool
+    {
+        return $this->isPerson($userId) && user_can($userId, $capability->value);
     }
 
     /**
@@ -129,6 +148,26 @@ final class AgentAccount implements Reviewers
         }
 
         return $user;
+    }
+
+    /**
+     * No right on agents for the agent user, so that none approves or configures another.
+     *
+     * @param  array<string, bool>  $held
+     * @param  array<int, string>  $required
+     * @param  array<int, mixed>  $arguments
+     * @return array<string, bool>
+     */
+    private function withoutRightsOnAgents(array $held, array $required, array $arguments, WP_User $user): array
+    {
+        $rights = array_column(Capability::cases(), 'value');
+
+        // Asked at every capability check of the site: the user is only looked up when it matters.
+        if (array_intersect($required, $rights) === [] || ! $this->isAgent($user->ID)) {
+            return $held;
+        }
+
+        return array_diff_key($held, array_flip($rights));
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Pollora\Adi\Domain\Exception\ApprovalException;
 use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
+use Pollora\Adi\Infrastructure\WordPress\Capabilities;
 use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
@@ -55,6 +56,7 @@ beforeEach(function (): void {
 
     (new RunSchema($wpdb))->install();
     (new LedgerSchema($wpdb))->install();
+    (new Capabilities)->install();
 
     $this->agent = 'it-'.bin2hex(random_bytes(6));
     $this->log = (string) tempnam(sys_get_temp_dir(), 'adi');
