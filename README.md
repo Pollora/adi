@@ -185,7 +185,7 @@ A run started by an action or a schedule acts with the rights of the agent alone
 
 ## Approving what an agent asks
 
-A call that destroys, one whose effect is not declared, a write that cannot be undone (see below), and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
+A call that destroys, one whose effect is not declared, a write that cannot be undone (see below), a call that publishes, and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
 
 ```php
 (new Capabilities)->install(); // when your code boots: without it, nobody may approve
@@ -266,7 +266,7 @@ it('writes a title, and asks before deleting the draft it replaces', function ()
 ```
 
 - **Responses:** `FakeResponse::text()`, `json()`, `toolCall()` (add more calls to the same answer with `andToolCall()`) and `failure()`. Give one for each call the model will get: a test that runs out fails.
-- **Abilities:** declare what each one does and what it answers. Pass `reversible: false` for a write whose ability has no `preview()`, so that the test waits for approval as the site would. One registered on the site is described by its own annotations, whatever the test says. None is ever executed.
+- **Abilities:** declare what each one does and what it answers. Pass `publishes:`, a boolean or a closure given the arguments, to test that a publication waits. Pass `reversible: false` for a write whose ability has no `preview()`, so that the test waits for approval as the site would. One registered on the site is described by its own annotations, whatever the test says. None is ever executed.
 - **Assertions:** `assertAbilityCalled` and `assertAbilityNotCalled` look at the calls that would really have acted, so not at refused or dry-run ones. `assertNothingWritten` counts an ability of unknown effect as a write. `assertRequestedApproval` takes the id or the class of an agent. `assertBudgetReserved` checks the most a run had committed at once, spent and set aside, at 3 in and 15 out per million tokens unless you give `Adi::fake()` another price.
 - **Decisions:** `$adi->approve($run)` and `$adi->refuse($run)` carry the run on.
 

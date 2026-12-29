@@ -6,6 +6,7 @@ namespace Pollora\Adi\Testing;
 
 use Closure;
 use Pollora\Adi\AgentRegistry;
+use Pollora\Adi\Domain\Port\PublicationCheck;
 use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Tool\ToolCall;
@@ -21,7 +22,7 @@ use Throwable;
  * An ability registered on the site is described by its own annotations, whatever
  * the test says, so that a destructive one cannot pass for a harmless one.
  */
-final class FakeToolGateway implements ToolGateway
+final class FakeToolGateway implements PublicationCheck, ToolGateway
 {
     /** @var list<array{ability: string, arguments: array<string, mixed>, effect: ToolEffect, run: string}> */
     public array $calls = [];
@@ -32,6 +33,9 @@ final class FakeToolGateway implements ToolGateway
     /** @var array<string, ToolEffect> */
     private array $effects = [];
 
+    /** @var array<string, bool|Closure> */
+    private array $publishing = [];
+
     /**
      * @param  list<FakeUsageException>  $errors  Where a misuse is kept: a run swallows what its adapters throw.
      */
@@ -40,9 +44,11 @@ final class FakeToolGateway implements ToolGateway
     /**
      * @param  mixed  $result  What the model reads back; a closure is given the arguments and returns it.
      * @param  bool  $reversible  False for a write the site could not undo: it then asks first.
+     * @param  bool|Closure  $publishes  Whether a call publishes; a closure is given the arguments and tells.
      */
-    public function declare(string $ability, ToolEffect $effect, mixed $result = null, bool $reversible = true): void
+    public function declare(string $ability, ToolEffect $effect, mixed $result = null, bool $reversible = true, bool|Closure $publishes = false): void
     {
+        $this->publishing[$ability] = $publishes;
         $this->declared[$ability] = ['effect' => $effect, 'result' => $result, 'reversible' => $reversible];
     }
 
@@ -79,6 +85,21 @@ final class FakeToolGateway implements ToolGateway
         }
 
         return ToolResult::success($call, $result);
+    }
+
+    public function publishes(ToolCall $call, Run $run): bool
+    {
+        $publishes = $this->publishing[$call->ability] ?? false;
+
+        if (! $publishes instanceof Closure) {
+            return $publishes;
+        }
+
+        try {
+            return (bool) $publishes($call->arguments);
+        } catch (Throwable $error) {
+            throw $this->errors[] = FakeUsageException::resultFailed($call->ability, $error);
+        }
     }
 
     /**
