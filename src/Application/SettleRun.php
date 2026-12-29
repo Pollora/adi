@@ -57,13 +57,13 @@ final readonly class SettleRun
             return;
         }
 
-        if (array_any($approvals, static fn (Approval $approval): bool => $approval->approved === false)) {
+        if (array_filter($approvals, static fn (Approval $approval): bool => $approval->approved === false) !== []) {
             $this->cancel($run);
 
             return;
         }
 
-        if (array_all($approvals, static fn (Approval $approval): bool => $approval->approved === true)) {
+        if (array_filter($approvals, static fn (Approval $approval): bool => $approval->approved !== true) === []) {
             $this->send($run);
         }
     }

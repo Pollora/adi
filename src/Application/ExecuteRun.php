@@ -386,7 +386,7 @@ final readonly class ExecuteRun
     {
         $approvals = $this->approvals->forRun($runId);
 
-        return $approvals !== [] && array_all($approvals, static fn (Approval $approval): bool => $approval->approved === true);
+        return $approvals !== [] && array_filter($approvals, static fn (Approval $approval): bool => $approval->approved !== true) === [];
     }
 
     /**

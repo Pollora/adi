@@ -64,8 +64,9 @@ final class ApprovalDoubles implements ApprovalStore
         $settled = array_filter($this->doubles->idle(RunStatus::AwaitingApproval, $since, PHP_INT_MAX), function (string $runId): bool {
             $approvals = $this->forRun($runId);
 
-            return $approvals !== [] && (array_any($approvals, static fn (Approval $approval): bool => $approval->approved === false)
-                || array_all($approvals, static fn (Approval $approval): bool => $approval->approved === true));
+            $decisions = array_map(static fn (Approval $approval): ?bool => $approval->approved, $approvals);
+
+            return $decisions !== [] && (in_array(false, $decisions, true) || ! in_array(null, $decisions, true));
         });
 
         return array_slice(array_values($settled), 0, $limit);
