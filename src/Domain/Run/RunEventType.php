@@ -15,4 +15,5 @@ enum RunEventType: string
     case ToolStarted = 'tool_started';
     case ToolCalled = 'tool_called';
     case ApprovalRequested = 'approval_requested';
+    case ApprovalDecided = 'approval_decided';
 }

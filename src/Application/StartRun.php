@@ -17,6 +17,7 @@ use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
+use Pollora\Adi\Domain\Uuid;
 
 /**
  * Admits the work a trigger asks for. Nothing of it runs here.
@@ -67,7 +68,7 @@ final readonly class StartRun
         }
 
         $run = Run::queue(
-            $this->uuid(),
+            Uuid::v4(),
             $agentId,
             $trigger,
             IdempotencyKey::for($agentId, $trigger, $object, $inputs, $occurrence),
@@ -88,17 +89,5 @@ final readonly class StartRun
         }
 
         return $run;
-    }
-
-    /**
-     * A random UUID, version 4.
-     */
-    private function uuid(): string
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0F) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3F) | 0x80);
-
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 }

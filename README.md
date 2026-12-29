@@ -86,7 +86,7 @@ The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress co
 
 ## Storing runs
 
-`WpdbRunStore`, `WpdbRunJournal` and `WpdbConversationStore` keep the state of each run, what happened during it and what was said, in three tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. Nothing is purged yet.
+`WpdbRunStore`, `WpdbRunJournal`, `WpdbConversationStore` and `WpdbApprovalStore` keep the state of each run, what happened during it, what was said and what was approved, in four tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. Nothing is purged yet.
 
 ```php
 global $wpdb;
@@ -105,7 +105,7 @@ global $wpdb;
 ```php
 $run = (new StartRun($agents, $runs, $dispatcher, $killSwitch))->start('seo-writer', Trigger::manual(), ['post' => 42]);
 
-(new ExecuteRun($agents, $runs, $journal, $conversations, $router, $gateway, $tools, $ledger, $prices, $killSwitch))->execute($run->id);
+(new ExecuteRun($agents, $runs, $journal, $conversations, $router, $gateway, $tools, $ledger, $prices, $killSwitch, $approvals))->execute($run->id);
 ```
 
 `RunScheduler` listens for the runs `WordPressDispatcher` sends, to Action Scheduler when it is there and to WP-Cron otherwise:
@@ -126,7 +126,24 @@ $stop->resume('seo-writer');
 
 A stopped agent refuses new runs, the runs waiting for a worker or an approval are cancelled, and a running one stops before its next model call or tool call. The two levels are independent: `resume()` does not restart an agent stopped by name. Cancelled runs are not restarted, and they keep their idempotency key: to ask for the same work again, pass a new `occurrence`.
 
-`ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits; approving is not available yet. A dry run executes only the abilities that read. An agent with `#[Output(SeoReport::class)]` completes only when its answer is JSON with exactly the public properties of that class: strings, numbers, booleans, backed enums, objects, and arrays whose items are named by `#[ListOf(...)]`. adi checks the answer itself, whatever the provider does with the schema; no real provider has been tried yet. Agents declaring another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
+`ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits (see below). A dry run executes only the abilities that read. An agent with `#[Output(SeoReport::class)]` completes only when its answer is JSON with exactly the public properties of that class: strings, numbers, booleans, backed enums, objects, and arrays whose items are named by `#[ListOf(...)]`. adi checks the answer itself, whatever the provider does with the schema; no real provider has been tried yet. Agents declaring another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
+
+## Approving what an agent asks
+
+A call that destroys, one whose effect is not declared, and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
+
+```php
+$approvals = new WpdbApprovalStore($wpdb);
+$settle = new SettleRun($runs, $journal, $approvals, $dispatcher);
+$decide = new DecideApproval($runs, $journal, $approvals, new AgentAccount, $settle);
+
+$decide->approve($approvalId, get_current_user_id(), 'Checked.');
+$decide->refuse($approvalId, get_current_user_id(), 'Keep that page.');
+```
+
+adi does not check who may decide: do it before calling, and pass the id of the user who is asking. It only refuses a user that does not exist or runs an agent. The first decision on a call stands. One refusal cancels the run, and none of the calls it waited for is made. Once all are approved, the run is sent back to a worker, which makes exactly those calls: the rights of the agent and of who started the run, the kill switch and the budget are read again. If the agent came to require more approvals in the meantime, the run waits again. Who decided, when and with what comment is kept, and an approval names its author as editorial owner of the change. Requests do not expire.
+
+`SweepRuns` takes the same `SettleRun`, to send again an approved run that was lost or found its agent full: one approved in the very instant it stopped may wait for that sweep, up to ten minutes.
 
 ## Packages
 

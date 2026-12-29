@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pollora\Adi\Infrastructure\WordPress;
 
 use Pollora\Adi\Domain\Exception\AgentAccountException;
+use Pollora\Adi\Domain\Port\Reviewers;
 use WP_Error;
 use WP_User;
 
@@ -18,7 +19,7 @@ use WP_User;
  * Nobody signs in with it: its password is random and kept nowhere, its address
  * cannot receive mail, and register() closes the other ways in.
  */
-final class AgentAccount
+final class AgentAccount implements Reviewers
 {
     public const string ROLE = 'adi_agent';
 
@@ -40,6 +41,14 @@ final class AgentAccount
         add_filter('wp_authenticate_user', $this->refuseSignIn(...), 100);
         add_filter('allow_password_reset', $this->refuseFor(...), 100, 2);
         add_filter('wp_is_application_passwords_available_for_user', $this->refuseApplicationPassword(...), 100, 2);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function isPerson(int $userId): bool
+    {
+        return $userId > 0 && get_userdata($userId) !== false && ! $this->isAgent($userId);
     }
 
     /**

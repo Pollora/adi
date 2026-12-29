@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Pollora\Adi\AgentBuilder;
 use Pollora\Adi\AgentRegistry;
+use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\SweepRuns;
 use Pollora\Adi\Domain\Agent\Trigger;
@@ -46,7 +47,8 @@ beforeEach(function (): void {
             }
         };
 
-        (new SweepRuns($this->agents, $this->doubles, $journal, $this->doubles, fn () => $later))->sweep();
+        $settlement = new SettleRun($this->doubles, $journal, $this->doubles->approvals, $this->doubles, fn () => $later);
+        (new SweepRuns($this->agents, $this->doubles, $journal, $this->doubles, $settlement, fn () => $later))->sweep();
     };
 });
 

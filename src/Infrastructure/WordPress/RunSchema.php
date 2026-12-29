@@ -8,11 +8,11 @@ use Pollora\Adi\Domain\Exception\RunStoreException;
 use wpdb;
 
 /**
- * The three tables of the runs: their state, their facts and their conversation.
+ * The tables of the runs: their state, their facts, their conversation and their approvals.
  */
 final class RunSchema
 {
-    private const string VERSION = '1';
+    private const string VERSION = '2';
 
     private const string VERSION_OPTION = 'pollora_adi_runs_version';
 
@@ -88,8 +88,31 @@ final class RunSchema
             $collate,
         ));
 
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                id char(36) NOT NULL,
+                run_id char(36) NOT NULL,
+                message_seq int(10) unsigned NOT NULL,
+                call_index int(10) unsigned NOT NULL,
+                ability varchar(191) NOT NULL,
+                arguments longtext NOT NULL,
+                fingerprint char(64) NOT NULL,
+                requested_at datetime NOT NULL,
+                approved tinyint(1) DEFAULT NULL,
+                decided_by bigint(20) unsigned DEFAULT NULL,
+                decided_at datetime DEFAULT NULL,
+                comment text DEFAULT NULL,
+                editorial_owner bigint(20) unsigned DEFAULT NULL,
+                PRIMARY KEY  (id),
+                UNIQUE KEY call_place (run_id, message_seq, call_index),
+                KEY decision (approved, requested_at)
+            ) ENGINE=InnoDB %s;',
+            $this->approvals(),
+            $collate,
+        ));
+
         // dbDelta() reports nothing on failure: look for the tables before recording that they are there.
-        foreach ([$this->runs(), $this->events(), $this->messages()] as $table) {
+        foreach ([$this->runs(), $this->events(), $this->messages(), $this->approvals()] as $table) {
             if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
                 throw RunStoreException::missingTable($table);
             }
@@ -120,5 +143,13 @@ final class RunSchema
     public function messages(): string
     {
         return $this->database->prefix.'adi_run_messages';
+    }
+
+    /**
+     * Table of the approval requests and decisions, prefixed for this site.
+     */
+    public function approvals(): string
+    {
+        return $this->database->prefix.'adi_approvals';
     }
 }

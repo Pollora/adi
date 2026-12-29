@@ -42,7 +42,7 @@ beforeEach(function (): void {
     $this->execute = function (?string $id = null): Run {
         $id ??= ($this->start)()->id;
         (new ExecuteRun(
-            $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles,
+            $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles->approvals,
             now: fn () => $this->clock,
             wait: function (int $seconds): void {
                 $this->waited[] = $seconds;
