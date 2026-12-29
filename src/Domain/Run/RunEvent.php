@@ -12,6 +12,15 @@ use DateTimeImmutable;
 final readonly class RunEvent
 {
     /**
+     * The details that say what happened without saying what was handled. Listed
+     * rather than excluded, so that a detail added later is content until said otherwise.
+     */
+    private const array METADATA = [
+        'status', 'position', 'index', 'ability', 'approval', 'approved', 'by', 'provider', 'model',
+        'input_tokens', 'output_tokens', 'cost', 'reserved', 'thrown_at', 'failed',
+    ];
+
+    /**
      * @param  array<string, mixed>  $details
      */
     public function __construct(
@@ -20,4 +29,19 @@ final readonly class RunEvent
         public DateTimeImmutable $at,
         public array $details = [],
     ) {}
+
+    /**
+     * The same fact without its content. An error keeps only that there was one:
+     * its words may repeat what the run handled.
+     */
+    public function withoutContent(): self
+    {
+        $details = array_intersect_key($this->details, array_flip(self::METADATA));
+
+        if (isset($this->details['error'])) {
+            $details['failed'] = true;
+        }
+
+        return new self($this->runId, $this->type, $this->at, $details);
+    }
 }

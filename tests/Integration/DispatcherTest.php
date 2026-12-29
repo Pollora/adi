@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ExecuteRun;
+use Pollora\Adi\Application\PurgeRuns;
 use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\SweepRuns;
 use Pollora\Adi\Domain\Agent\Trigger;
@@ -22,6 +23,7 @@ use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
+use Pollora\Adi\Infrastructure\WordPress\WpdbRunContent;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
@@ -75,6 +77,7 @@ beforeEach(function (): void {
             new WpdbApprovalStore($wpdb),
         ),
         static fn (): SweepRuns => new SweepRuns($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WordPressDispatcher, new SettleRun(new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WpdbApprovalStore($wpdb), new WordPressDispatcher)),
+        static fn (): PurgeRuns => new PurgeRuns(new WpdbRunContent($wpdb)),
     );
     $this->scheduler->register();
 });
@@ -82,6 +85,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     remove_all_actions(RunScheduler::EXECUTE_HOOK);
     remove_all_actions(RunScheduler::SWEEP_HOOK);
+    remove_all_actions(RunScheduler::PURGE_HOOK);
     wp_unschedule_hook(RunScheduler::EXECUTE_HOOK);
     $this->scheduler->unschedule();
 });
