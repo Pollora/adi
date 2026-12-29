@@ -6,6 +6,7 @@ namespace Pollora\Adi\Application;
 
 use Closure;
 use DateTimeImmutable;
+use Pollora\Adi\Domain\Port\ChangeContent;
 use Pollora\Adi\Domain\Port\RunContent;
 use Pollora\Adi\Domain\Run\Retention;
 
@@ -41,8 +42,21 @@ final readonly class PurgeRuns
     {
         $endedBefore = $this->retention->cutoff(($this->now)());
 
+        $this->inPasses(fn (): bool => $this->content->erase($endedBefore, self::BATCH));
+
+        if ($this->content instanceof ChangeContent) {
+            $changedBefore = $this->retention->changesetCutoff(($this->now)());
+            $this->inPasses(fn (): bool => $this->content->eraseChanges($changedBefore, self::BATCH));
+        }
+    }
+
+    /**
+     * @param  Closure(): bool  $erase  Says whether some may be left.
+     */
+    private function inPasses(Closure $erase): void
+    {
         for ($pass = 0; $pass < self::PASSES; $pass++) {
-            if (! $this->content->erase($endedBefore, self::BATCH)) {
+            if (! $erase()) {
                 return;
             }
         }

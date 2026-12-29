@@ -110,7 +110,7 @@ A listener runs inside the worker that carries the run, so it should be quick. O
 
 ### What is kept, and for how long
 
-Inputs, the conversation, what each call was given and answered, the reason a run ended and the comment of a decision are erased 30 days after the run ended. The runs, their facts, their cost and tokens, and who decided what stay. A run that waits for a person loses nothing.
+Inputs, the conversation, what each call was given and answered, the reason a run ended and the comment of a decision are erased 30 days after the run ended. Changesets, the arguments and values they hold included, are kept 90 days (`new Retention(changesetDays: 90)`), then lose their content. The runs, their facts, their cost and tokens, and who decided what stay. A run that waits for a person loses nothing.
 
 ```php
 $retention = new Retention(days: 30, redacted: false);
@@ -185,7 +185,7 @@ A run started by an action or a schedule acts with the rights of the agent alone
 
 ## Approving what an agent asks
 
-A call that destroys, one whose effect is not declared, and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
+A call that destroys, one whose effect is not declared, a write that cannot be undone (see below), and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
 
 ```php
 (new Capabilities)->install(); // when your code boots: without it, nobody may approve
@@ -203,6 +203,24 @@ Pass the id of the user who is asking, never one they sent. `DecideApproval` ref
 The first decision on a call stands. One refusal cancels the run, and none of the calls it waited for is made. Once all are approved, the run is sent back to a worker, which makes exactly those calls: the rights of the agent and of who started the run, the kill switch and the budget are read again. If the agent came to require more approvals in the meantime, the run waits again. Who decided, when and with what comment is kept, and an approval names its author as editorial owner of the change. Requests do not expire.
 
 `SweepRuns` takes the same `SettleRun`, to send again an approved run that was lost or found its agent full: one approved in the very instant it stopped may wait for that sweep, up to ten minutes.
+
+## Changesets
+
+A write is recorded when the class of its ability can tell what it would change: a subclass of `WP_Ability`, registered with `ability_class`, that has these three methods.
+
+```php
+public function preview(mixed $input): array|WP_Error; // writes nothing
+// [['type' => 'post', 'id' => '42', 'before' => [...], 'after' => [...], 'reversible' => true], ...]
+// Only the fields the call touches. `id` is null for a creation, `after` for a removal.
+
+public function state(string $type, string $id, array $fields): ?array; // the same fields, as they are now
+
+public function createdId(mixed $result): ?string; // what a creation made
+```
+
+`AbilityToolGateway` calls `preview()` as the agent, after checking the same rights as for the call itself, writes the change down, runs the ability, then keeps the state it reads back, after a failure too. When the change cannot be written down, the ability is not run. A change left `applying` is one whose outcome nobody knows. Keep out of `before` what changes on every save, such as the date of modification.
+
+**A write ability without these methods cannot be undone, and always waits for a person**, whatever the policy. So does a destructive one. A call that `preview()` marks `reversible: false` is refused unless its ability declares itself destructive. `WpdbChangesetStore` reads the changes of a run; undoing them and the dry-run diff are not there yet.
 
 ## Rights
 
@@ -247,7 +265,7 @@ it('writes a title, and asks before deleting the draft it replaces', function ()
 ```
 
 - **Responses:** `FakeResponse::text()`, `json()`, `toolCall()` (add more calls to the same answer with `andToolCall()`) and `failure()`. Give one for each call the model will get: a test that runs out fails.
-- **Abilities:** declare what each one does and what it answers. One registered on the site is described by its own annotations, whatever the test says. None is ever executed.
+- **Abilities:** declare what each one does and what it answers. Pass `reversible: false` for a write whose ability has no `preview()`, so that the test waits for approval as the site would. One registered on the site is described by its own annotations, whatever the test says. None is ever executed.
 - **Assertions:** `assertAbilityCalled` and `assertAbilityNotCalled` look at the calls that would really have acted, so not at refused or dry-run ones. `assertNothingWritten` counts an ability of unknown effect as a write. `assertRequestedApproval` takes the id or the class of an agent. `assertBudgetReserved` checks the most a run had committed at once, spent and set aside, at 3 in and 15 out per million tokens unless you give `Adi::fake()` another price.
 - **Decisions:** `$adi->approve($run)` and `$adi->refuse($run)` carry the run on.
 

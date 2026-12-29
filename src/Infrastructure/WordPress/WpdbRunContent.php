@@ -7,6 +7,7 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\Domain\Exception\RunStoreException;
+use Pollora\Adi\Domain\Port\ChangeContent;
 use Pollora\Adi\Domain\Port\RunContent;
 use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunEventType;
@@ -19,7 +20,7 @@ use wpdb;
  * Each table is marked on its own, so that what a worker wrote late, after its
  * run was cancelled, is found by a later purge.
  */
-final class WpdbRunContent implements RunContent
+final class WpdbRunContent implements ChangeContent, RunContent
 {
     private readonly RunSchema $schema;
 
@@ -49,6 +50,28 @@ final class WpdbRunContent implements RunContent
         ];
 
         return max($erased) >= $limit;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function eraseChanges(DateTimeImmutable $endedBefore, int $limit): bool
+    {
+        $before = $endedBefore->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $ids = $this->ids((string) $this->database->prepare(
+            'SELECT c.id FROM %i c INNER JOIN %i r ON r.id = c.run_id WHERE c.redacted = 0 AND r.status IN (%s, %s, %s, %s, %s) AND r.changed_at <= %s LIMIT %d',
+            $this->schema->changesets(),
+            $this->schema->runs(),
+            ...[...$this->ended(), $before, $limit],
+        ));
+
+        foreach ($ids as $id) {
+            $this->write((string) $this->database->prepare("UPDATE %i SET arguments = '[]', before_state = '[]', after_state = '[]', redacted = 1 WHERE id = %d", $this->schema->changesets(), (int) $id));
+        }
+
+        return count($ids) >= $limit;
     }
 
     private function eraseRuns(string $before, int $limit): int

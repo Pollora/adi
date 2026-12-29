@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pollora\Adi\Infrastructure\WordPress;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Pollora\Adi\Domain\Change\Change;
+use Pollora\Adi\Domain\Change\ChangeStatus;
+use Pollora\Adi\Domain\Change\RecordedChange;
+use Pollora\Adi\Domain\Exception\RunStoreException;
+use Pollora\Adi\Domain\Port\ChangesetStore;
+use wpdb;
+
+/**
+ * Changesets in the database of the site. RunSchema creates their table.
+ */
+final class WpdbChangesetStore implements ChangesetStore
+{
+    private readonly RunSchema $schema;
+
+    /**
+     * @param  wpdb  $database  The database of the site.
+     */
+    public function __construct(private readonly wpdb $database)
+    {
+        $this->schema = new RunSchema($database);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function begin(string $runId, string $callId, string $ability, array $arguments, Change $change): int
+    {
+        $inserted = $this->database->insert($this->schema->changesets(), [
+            'run_id' => $runId,
+            'call_id' => substr($callId, 0, 191),
+            'ability' => $ability,
+            'arguments' => Json::encode($arguments),
+            'object_type' => $change->type,
+            'object_id' => $change->objectId,
+            'before_state' => Json::encode(['state' => $change->before]),
+            'after_state' => Json::encode(['state' => $change->after]),
+            'before_fingerprint' => Change::fingerprint($change->before),
+            'reversible' => (int) $change->reversible,
+            'status' => ChangeStatus::Applying->value,
+            'created_at' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
+        ]);
+
+        if ($inserted === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
+
+        return (int) $this->database->insert_id;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function complete(int $id, ChangeStatus $status, ?string $objectId, ?array $after): void
+    {
+        $updated = $this->database->update($this->schema->changesets(), [
+            'status' => $status->value,
+            'object_id' => $objectId,
+            'after_state' => Json::encode(['state' => $after]),
+        ], ['id' => $id]);
+
+        if ($updated === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function of(string $runId): array
+    {
+        $rows = $this->database->get_results((string) $this->database->prepare('SELECT * FROM %i WHERE run_id = %s ORDER BY id', $this->schema->changesets(), $runId), ARRAY_A);
+
+        if ($this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return array_values(array_map($this->read(...), (array) $rows));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function read(array $row): RecordedChange
+    {
+        /** @var array<array-key, mixed> $arguments */
+        $arguments = Json::decode((string) $row['arguments']);
+        /** @var array{state?: array<array-key, mixed>|null} $before */
+        $before = Json::decode((string) $row['before_state']);
+        /** @var array{state?: array<array-key, mixed>|null} $after */
+        $after = Json::decode((string) $row['after_state']);
+
+        return new RecordedChange(
+            (int) $row['id'],
+            (string) $row['run_id'],
+            (string) $row['call_id'],
+            (string) $row['ability'],
+            $arguments,
+            new Change(
+                (string) $row['object_type'],
+                $row['object_id'] === null ? null : (string) $row['object_id'],
+                $before['state'] ?? null,
+                $after['state'] ?? null,
+                (bool) $row['reversible'],
+            ),
+            (string) $row['before_fingerprint'],
+            ChangeStatus::from((string) $row['status']),
+            new DateTimeImmutable((string) $row['created_at'], new DateTimeZone('UTC')),
+        );
+    }
+}

@@ -26,7 +26,7 @@ final class FakeToolGateway implements ToolGateway
     /** @var list<array{ability: string, arguments: array<string, mixed>, effect: ToolEffect, run: string}> */
     public array $calls = [];
 
-    /** @var array<string, array{effect: ToolEffect, result: mixed}> */
+    /** @var array<string, array{effect: ToolEffect, result: mixed, reversible: bool}> */
     private array $declared = [];
 
     /** @var array<string, ToolEffect> */
@@ -39,10 +39,11 @@ final class FakeToolGateway implements ToolGateway
 
     /**
      * @param  mixed  $result  What the model reads back; a closure is given the arguments and returns it.
+     * @param  bool  $reversible  False for a write the site could not undo: it then asks first.
      */
-    public function declare(string $ability, ToolEffect $effect, mixed $result = null): void
+    public function declare(string $ability, ToolEffect $effect, mixed $result = null, bool $reversible = true): void
     {
-        $this->declared[$ability] = ['effect' => $effect, 'result' => $result];
+        $this->declared[$ability] = ['effect' => $effect, 'result' => $result, 'reversible' => $reversible];
     }
 
     public function describe(array $abilities): array
@@ -51,7 +52,7 @@ final class FakeToolGateway implements ToolGateway
 
         foreach ($abilities as $ability) {
             $tool = $this->registered($ability)
-                ?? (isset($this->declared[$ability]) ? new ToolDefinition($ability, $ability, effect: $this->declared[$ability]['effect']) : null);
+                ?? (isset($this->declared[$ability]) ? new ToolDefinition($ability, $ability, effect: $this->declared[$ability]['effect'], reversible: $this->declared[$ability]['reversible']) : null);
 
             if (! $tool instanceof ToolDefinition) {
                 throw $this->errors[] = FakeUsageException::undeclaredAbility($ability);

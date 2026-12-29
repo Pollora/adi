@@ -77,3 +77,11 @@ it('gives the journal no content only when redacted', function (bool $redacted, 
     'redacted' => [true, ['ability' => 'site/read']],
     'kept' => [false, ['ability' => 'site/read', 'arguments' => ['id' => 1]]],
 ]);
+
+it('keeps changesets longer than the rest, except when redacted', function (Retention $retention, string $expected): void {
+    expect($retention->changesetCutoff(new DateTimeImmutable('2026-12-29 10:00:00')))->toEqual(new DateTimeImmutable($expected));
+})->with([
+    'by default' => [new Retention, '2026-09-30 10:00:00'],
+    'as configured' => [new Retention(changesetDays: 10), '2026-12-19 10:00:00'],
+    'redacted' => [new Retention(redacted: true), '2026-12-29 10:00:00'],
+]);
