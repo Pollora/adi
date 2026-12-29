@@ -22,6 +22,27 @@ use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
 require_once __DIR__.'/run.php';
 
+/** Says what it would change, and that it cannot put it back. */
+final class RenameForGood extends WP_Ability
+{
+    /** @return list<array<string, mixed>> */
+    public function preview(mixed $input): array
+    {
+        return [['type' => 'post', 'id' => (string) $input['id'], 'before' => ['title' => get_post($input['id'])->post_title], 'after' => ['title' => $input['title']]]];
+    }
+
+    /** @return array<string, mixed> */
+    public function state(string $type, string $id, array $fields): array
+    {
+        return ['title' => get_post((int) $id)->post_title];
+    }
+
+    public function createdId(mixed $result): ?string
+    {
+        return null;
+    }
+}
+
 /** Renames a post, and can say what it would change. */
 final class RenamePost extends WP_Ability
 {
@@ -50,6 +71,11 @@ final class RenamePost extends WP_Ability
     public function createdId(mixed $result): ?string
     {
         return null;
+    }
+
+    public function restore(string $type, string $id, ?array $before): bool
+    {
+        return wp_update_post(['ID' => (int) $id, 'post_title' => $before['title'] ?? '']) !== 0;
     }
 }
 
@@ -220,4 +246,30 @@ it('keeps an identifier that is not a number as it is', function (): void {
     $this->store->complete($id, ChangeStatus::Applied, 'post_tag:news', ['value' => 'New']);
 
     expect($this->store->of($this->run->id)[0]->change->objectId)->toBe('post_tag:news');
+});
+
+it('takes a write it cannot put back for a final one, and still runs it once approved', function (): void {
+    $ability = 'it/forget-'.substr($this->agent, 3);
+    $held = wp_get_ability($this->ability);
+    WP_Abilities_Registry::get_instance()->register($ability, [
+        'label' => 'Forget',
+        'description' => 'Renames a post, and cannot put the name back.',
+        'category' => 'site',
+        'input_schema' => $held->get_input_schema(),
+        'permission_callback' => static fn (): bool => true,
+        'execute_callback' => static fn (array $input): array => ['id' => wp_update_post(['ID' => $input['id'], 'post_title' => $input['title']])],
+        'meta' => ['annotations' => ['readonly' => false, 'destructive' => false]],
+        'ability_class' => RenameForGood::class,
+    ]);
+    $this->agents = new AgentRegistry;
+    $this->agents->add((new AgentBuilder($this->agent))->instructions('Rename.')->uses($ability));
+    [$described] = (new AbilityToolGateway($this->agents))->describe([$ability]);
+    $result = ($this->call)(ability: $ability);
+    [$recorded] = $this->store->of($this->run->id);
+    WP_Abilities_Registry::get_instance()->unregister($ability);
+
+    expect($described->reversible)->toBeFalse()
+        ->and($result->error)->toBeNull()
+        ->and($recorded->change->before)->toBe(['title' => 'Before'])
+        ->and($recorded->reversible())->toBeFalse();
 });
