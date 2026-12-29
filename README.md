@@ -94,6 +94,20 @@ global $wpdb;
 (new RunSchema($wpdb))->install(); // on activation, or when your code boots
 ```
 
+### Watching runs
+
+`ObservedRunJournal` stores each fact, then tells observers. With `HookObserver`, each one is a WordPress action, `pollora/adi/<type>`, that receives the `RunEvent`: `status_changed`, `model_called`, `tool_started`, `tool_called`, `approval_requested` and `approval_decided`.
+
+```php
+$journal = new ObservedRunJournal(new WpdbRunJournal($wpdb), new HookObserver); // give it to every use case that records
+
+add_action('pollora/adi/approval_requested', function (RunEvent $event): void {
+    // $event->runId, $event->at, $event->details
+});
+```
+
+A listener runs inside the worker that carries the run, so it should be quick. One that fails is logged and the run goes on. A run that was just queued is not announced yet.
+
 ## Calling a model
 
 `AiClientModelGateway` sends a request through the AI Client of WordPress. It asks exactly the model the request names, never a substitute, declares the abilities as tools without letting the client run them, and says whether a failed call is worth trying again. The client reports no cached tokens, so a cost computed from it can exceed what the provider bills when its cache is used.
