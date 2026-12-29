@@ -57,4 +57,9 @@ final class FakeSite implements Dispatcher, KillSwitch, ModelRouter, PricingSour
     {
         return $userId > 0;
     }
+
+    public function mayApprove(int $userId): bool
+    {
+        return $userId > 0;
+    }
 }

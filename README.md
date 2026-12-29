@@ -63,7 +63,7 @@ Two agents with the same id, or an ability that is not registered, are errors th
 
 ## Running abilities
 
-`AbilityToolGateway` runs a tool as the user of the agent: one per agent, named `adi-{agent}`, with the `adi_agent` role, created on its first use. The role reads only: grant each agent what it needs on its own account, for instance `wp user add-cap adi-writer edit_posts`. Call `(new AgentAccount)->register()` when your code boots, to close sign-in, password reset and application passwords to those users.
+`AbilityToolGateway` runs a tool as the user of the agent: one per agent, named `adi-{agent}`, with the `adi_agent` role, created on its first use. The role reads only: grant each agent what it needs on its own account, for instance `wp user add-cap adi-writer edit_posts`. Call `(new AgentAccount)->register()` when your code boots, to close sign-in, password reset, application passwords and the rights on agents to those users.
 
 A call goes through when the agent declares the ability and the ability accepts the agent user. A run someone asked for is also checked against that person, and while the ability runs the agent user has no capability they lack. This bounds what an ability checks with capabilities: one that reads or writes without checking any gives the same to the agent as to anyone allowed to call it.
 ## Budgets
@@ -188,6 +188,8 @@ A run started by an action or a schedule acts with the rights of the agent alone
 A call that destroys, one whose effect is not declared, and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
 
 ```php
+(new Capabilities)->install(); // when your code boots: without it, nobody may approve
+
 $approvals = new WpdbApprovalStore($wpdb);
 $settle = new SettleRun($runs, $journal, $approvals, $dispatcher);
 $decide = new DecideApproval($runs, $journal, $approvals, new AgentAccount, $settle);
@@ -196,9 +198,26 @@ $decide->approve($approvalId, get_current_user_id(), 'Checked.');
 $decide->refuse($approvalId, get_current_user_id(), 'Keep that page.');
 ```
 
-adi does not check who may decide: do it before calling, and pass the id of the user who is asking. It only refuses a user that does not exist or runs an agent. The first decision on a call stands. One refusal cancels the run, and none of the calls it waited for is made. Once all are approved, the run is sent back to a worker, which makes exactly those calls: the rights of the agent and of who started the run, the kill switch and the budget are read again. If the agent came to require more approvals in the meantime, the run waits again. Who decided, when and with what comment is kept, and an approval names its author as editorial owner of the change. Requests do not expire.
+Pass the id of the user who is asking, never one they sent. `DecideApproval` refuses a user that does not exist, runs an agent or lacks `adi_approve`. With `new DecideApproval(…, fourEyes: true)`, whoever asked for a run cannot approve its calls, but can still refuse them. This only covers runs someone asked for: one started by an action, a schedule or `wp adi run` without `--user` has no such person, so whoever published the post that started it can approve it. On a site with a single person, four eyes leaves such a run waiting until it is refused.
+
+The first decision on a call stands. One refusal cancels the run, and none of the calls it waited for is made. Once all are approved, the run is sent back to a worker, which makes exactly those calls: the rights of the agent and of who started the run, the kill switch and the budget are read again. If the agent came to require more approvals in the meantime, the run waits again. Who decided, when and with what comment is kept, and an approval names its author as editorial owner of the change. Requests do not expire.
 
 `SweepRuns` takes the same `SettleRun`, to send again an approved run that was lost or found its agent full: one approved in the very instant it stopped may wait for that sweep, up to ten minutes.
+
+## Rights
+
+`(new Capabilities)->install()`, when your code boots, gives each role its rights once. A right you then take back from a role stays taken back; `uninstall()` removes them all.
+
+| Capability | Allows | Given to |
+| --- | --- | --- |
+| `adi_view` | Read the dashboard and the journal | Administrator, editor |
+| `adi_run_tasks` | Give a task to an existing agent | Administrator, editor |
+| `adi_approve` | Approve or refuse what an agent asks | Administrator, editor |
+| `adi_manage_agents` | Create and change agents and missions | Administrator |
+| `adi_manage_budgets` | Set budgets and prices | Administrator |
+| `adi_kill_switch` | Stop agents and let them work again | Administrator |
+
+Only `adi_approve` is enforced by adi today. `StartRun` and `StopAgents` have no user to check, triggers included: code that lets someone call them checks `(new AgentAccount)->may($userId, Capability::RunTasks)` first. An approved call acts with the rights of the agent and of who asked for the run, not of who approved it: an editor can approve what their own role would not let them do. An agent user holds none of these rights, whatever role it is given, once `AgentAccount` is registered.
 
 ## Testing agents
 

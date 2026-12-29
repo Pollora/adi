@@ -96,6 +96,9 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, K
     /** @var Closure(ToolCall): void|null */
     public ?Closure $onExecute = null;
 
+    /** @var list<int> */
+    public array $withoutRight = [];
+
     public function __construct()
     {
         $this->spent = Money::zero();
@@ -117,6 +120,11 @@ final class RunDoubles implements BudgetLedger, ConversationStore, Dispatcher, K
     public function isPerson(int $userId): bool
     {
         return $userId > 0 && ! in_array($userId, $this->agentUsers, true);
+    }
+
+    public function mayApprove(int $userId): bool
+    {
+        return ! in_array($userId, $this->withoutRight, true);
     }
 
     public function add(Run $run): bool
