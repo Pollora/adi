@@ -188,6 +188,8 @@ A run started by an action or a schedule acts with the rights of the agent alone
 A call that destroys, one whose effect is not declared, and, with `requiresApproval()`, any write, wait for a person. `$approvals->pending(20)` lists them with the ability and the exact arguments it would be given.
 
 ```php
+(new Capabilities)->install(); // when your code boots: without it, nobody may approve
+
 $approvals = new WpdbApprovalStore($wpdb);
 $settle = new SettleRun($runs, $journal, $approvals, $dispatcher);
 $decide = new DecideApproval($runs, $journal, $approvals, new AgentAccount, $settle);

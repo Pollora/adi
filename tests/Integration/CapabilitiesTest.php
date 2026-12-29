@@ -47,6 +47,24 @@ it('does not give back a right the site took away', function (): void {
     expect((new AgentAccount)->mayApprove(($this->user)('editor')))->toBeFalse();
 });
 
+it('does not count as given a right the database did not keep', function (): void {
+    (new Capabilities)->uninstall();
+    $refuse = static fn (mixed $new, mixed $old): mixed => $old;
+    add_filter('pre_update_option_'.wp_roles()->role_key, $refuse, 10, 2);
+
+    (new Capabilities)->install();
+
+    expect(get_option('pollora_adi_capabilities', []))->toBe([]);
+
+    remove_filter('pre_update_option_'.wp_roles()->role_key, $refuse, 10);
+    // What a new request reads.
+    wp_roles()->for_site();
+    (new Capabilities)->install();
+
+    expect(get_option('pollora_adi_capabilities'))->toHaveCount(count(Capability::cases()))
+        ->and(get_option(wp_roles()->role_key)['editor']['capabilities'])->toHaveKey('adi_approve');
+});
+
 it('removes every right when uninstalled', function (): void {
     (new Capabilities)->uninstall();
 
