@@ -8,6 +8,7 @@ use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\AgentRegistry;
+use Pollora\Adi\Application\EffectiveBudgets;
 use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Agent\AdminField;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
@@ -67,6 +68,7 @@ final readonly class RestApi
         private bool $fourEyes = false,
         private ?ConversationStore $conversations = null,
         private ?ChangePreview $preview = null,
+        private ?Closure $alertPercent = null,
     ) {
         $this->route = new RestRoute($account);
     }
@@ -152,6 +154,7 @@ final readonly class RestApi
             'stopped' => $this->killSwitch->stopsAll(),
             'runs' => $runs,
             'pending_approvals' => $this->approvals->pendingCount(),
+            'alert_percent' => $this->alertPercent instanceof Closure ? ($this->alertPercent)() : EffectiveBudgets::ALERT_PERCENT,
             'month' => $this->describeSpending($this->budgets->site(), $this->budgets->siteCap()),
         ]);
     }
