@@ -196,6 +196,20 @@ it('refuses to create or change while locked, and keeps the agents that exist', 
         ->and($this->agents->get($id)->label)->toBe('Résumé writer '.$this->suffix);
 });
 
+it('deletes an agent whose row cannot be read', function (): void {
+    global $wpdb;
+
+    ($this->as)('editor', Capability::ManageAgents->value, Capability::ManageBudgets->value);
+    $id = ($this->call)('POST', '/agents', ($this->draft)())->get_data()['id'];
+    $wpdb->update((new AgentSchema($wpdb))->table(), ['definition' => 'not json'], ['id' => $id]);
+    $this->agents->forgetAuthored();
+
+    expect($this->agents->isAuthored($id))->toBeTrue()
+        ->and(($this->call)('DELETE', '/agents/'.$id)->get_status())->toBe(200)
+        ->and($this->agents->has($id))->toBeFalse()
+        ->and(($this->caps)($id))->not->toHaveKey('edit_posts');
+});
+
 it('is for those who manage agents', function (): void {
     ($this->as)('editor');
 
