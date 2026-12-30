@@ -101,6 +101,7 @@ function restReads(string $run, string $agent): array
         "/runs/{$run}" => Capability::View,
         "/runs/{$run}/changes" => Capability::Approve,
         '/approvals' => Capability::Approve,
+        '/tasks/agents' => Capability::RunTasks,
     ];
 }
 

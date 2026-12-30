@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Agent\TriggerType;
+use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Exception\RunStoreException;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\RunReader;
@@ -306,6 +307,11 @@ final class WpdbRunStore implements RunReader, RunSearch, RunStore
             $object = $filter->objectId === null ? '' : ' AND object_id = %s';
             $clauses[] = 'id IN (SELECT run_id FROM %i WHERE object_type = %s'.$object.')';
             array_push($values, $this->schema->changesets(), $filter->objectType, ...($filter->objectId === null ? [] : [$filter->objectId]));
+        }
+
+        if ($filter->awaitingApply) {
+            $clauses[] = 'status = %s AND id IN (SELECT run_id FROM %i WHERE status = %s)';
+            array_push($values, RunStatus::Completed->value, $this->schema->changesets(), ChangeStatus::Pending->value);
         }
 
         return [$clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses), $values];

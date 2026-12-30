@@ -297,7 +297,7 @@ Only `adi_approve` is enforced by adi today. `StartRun` and `StopAgents` have no
 ```php
 $fourEyes = false; // give the same answer to both use cases below
 
-(new RestApi($agents, $runs, $journal, $approvals, $changesets, redacted: $retention->redacted, budgets: $ledger, killSwitch: $killSwitch))->register();
+(new RestApi($agents, $runs, $journal, $approvals, $changesets, redacted: $retention->redacted, budgets: $ledger, killSwitch: $killSwitch, fourEyes: $fourEyes, conversations: $conversations, preview: $gateway))->register();
 
 (new RestActions(
     $agents,
@@ -308,6 +308,7 @@ $fourEyes = false; // give the same answer to both use cases below
     apply: fn () => new ApplyChangeset($agents, $runs, $journal, $changesets, $gateway, new AgentAccount, $killSwitch, $retention, fourEyes: $fourEyes),
     undo: fn () => new UndoRun($runs, $journal, $changesets, new WpChangeReversal, new AgentAccount),
     cancel: fn () => new CancelRun($runs, $journal, new AgentAccount),
+    estimate: fn () => new EstimateTask($agents, $router, $prices, $gateway, $runs),
 ))->register();
 ```
 
@@ -319,6 +320,8 @@ $fourEyes = false; // give the same answer to both use cases below
 | `GET /runs?object_type=…&object_id=…`, the runs that changed an object | `adi_approve` |
 | `GET /runs/{id}/changes`, `GET /approvals` | `adi_approve` |
 | `POST /tasks` (`agent`, `inputs`, `dry_run`, `key`) | `adi_run_tasks` |
+| `GET /tasks/agents`, `POST /tasks/estimate` (`agent`, `inputs`) | `adi_run_tasks` |
+| `GET /runs?awaiting_apply=1`, dry runs whose changes wait | `adi_approve` |
 | `POST /approvals/{id}/approve`, `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
 | `POST /runs/{id}/apply`, `POST /runs/{id}/undo`, `POST /runs/{id}/cancel` | `adi_approve` |
 

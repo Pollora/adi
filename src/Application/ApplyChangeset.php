@@ -7,6 +7,7 @@ namespace Pollora\Adi\Application;
 use Closure;
 use DateTimeImmutable;
 use Pollora\Adi\AgentRegistry;
+use Pollora\Adi\Domain\Approval\FourEyes;
 use Pollora\Adi\Domain\Change\Application;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
@@ -130,7 +131,7 @@ final readonly class ApplyChangeset
             throw ChangesetException::notEnded($runId);
         }
 
-        if ($this->fourEyes && $run->initiatedBy === $userId) {
+        if (FourEyes::forbids($this->fourEyes, $run, $userId)) {
             throw ApprovalException::ownRequest($userId);
         }
 

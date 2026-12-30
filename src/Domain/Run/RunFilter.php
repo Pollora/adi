@@ -16,6 +16,7 @@ final readonly class RunFilter
      * @param  DateTimeImmutable|null  $to  Queued at this moment or before.
      * @param  string|null  $objectType  Runs that recorded a change on an object of this type.
      * @param  string|null  $objectId  Narrows the type to one object.
+     * @param  bool  $awaitingApply  Completed runs whose proposed changes wait to be applied.
      */
     public function __construct(
         public ?string $agentId = null,
@@ -24,5 +25,6 @@ final readonly class RunFilter
         public ?DateTimeImmutable $to = null,
         public ?string $objectType = null,
         public ?string $objectId = null,
+        public bool $awaitingApply = false,
     ) {}
 }

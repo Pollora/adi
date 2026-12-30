@@ -10,6 +10,7 @@ use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
+use Pollora\Adi\Domain\Port\ChangePreview;
 use Pollora\Adi\Domain\Port\ChangesetApplication;
 use Pollora\Adi\Domain\Port\ChangesetStore;
 use Pollora\Adi\Domain\Port\PendingChangesets;
@@ -63,7 +64,7 @@ use WP_User;
  * A dry run only calls preview(), and keeps what it says as pending changes. A write
  * that could not be undone is not proposed.
  */
-final class AbilityToolGateway implements ChangesetApplication, PublicationCheck, Simulation, ToolGateway
+final class AbilityToolGateway implements ChangePreview, ChangesetApplication, PublicationCheck, Simulation, ToolGateway
 {
     /** Statuses a visitor never sees. Any other one, known or not, is taken for a publication. */
     private const array HIDDEN_STATUSES = ['', 'auto-draft', 'draft', 'inherit', 'pending', 'trash'];
@@ -137,6 +138,34 @@ final class AbilityToolGateway implements ChangesetApplication, PublicationCheck
     public function simulate(ToolCall $call, Run $run): ToolResult
     {
         return $this->guarded($call, $run, fn (WP_Ability $ability, mixed $input): ToolResult => $this->proposed($ability, $call, $run, $input));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * Read from preview() as the agent user, held to the rights of who asked.
+     */
+    public function preview(ToolCall $call, Run $run): ?array
+    {
+        if (! $call->readable || ! $this->agents->has($run->agentId) || ! $this->agents->get($run->agentId)->mayUse($call->ability)) {
+            return null;
+        }
+
+        $ability = wp_has_ability($call->ability) ? wp_get_ability($call->ability) : null;
+
+        if (! $ability instanceof WP_Ability || ! $this->previews($ability)) {
+            return null;
+        }
+
+        try {
+            return $this->asAgent($ability, $call, $run, function (mixed $input) use ($ability): ?array {
+                $plan = $this->plan($ability, $input);
+
+                return is_array($plan) ? $plan : null;
+            });
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**
