@@ -44,6 +44,16 @@ final readonly class ConfiguredModelRouter implements ModelRouter
     }
 
     /**
+     * Every model of every tier, once: what the site may call.
+     *
+     * @return list<string>
+     */
+    public function models(): array
+    {
+        return array_values(array_unique(array_merge([], ...array_values($this->tiers))));
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function candidates(TaskProfile $profile): array

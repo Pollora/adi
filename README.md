@@ -84,6 +84,23 @@ Prices are per million tokens, in the currency of the budgets. A model with no p
 
 The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress composer test:integration`.
 
+### Budgets set from the admin
+
+`EffectiveBudgets` gives the cap of the site, the alert threshold (80% by default) and the price of each model: what the code sets comes first and cannot be changed from the admin; for the rest, what was saved with `ChangeBudgets` applies. Give `EffectiveBudgets` to whatever takes a `PricingSource`, and its `siteCap()` to the ledger. Saved settings that cannot be read spend nothing.
+
+```php
+$budgets = new EffectiveBudgets(new WpdbBudgetSettingsStore($wpdb), $codePrices, $codeSiteCap);
+$ledger = new WpdbBudgetLedger($wpdb, $budgets->siteCap());
+
+(new RestBudgets(
+    $agents,
+    fn () => $budgets,
+    fn () => $ledger,
+    fn () => new ChangeBudgets($budgets, new WpdbBudgetSettingsStore($wpdb)),
+    fn () => $router->models(),
+))->register(); // GET and POST adi/v1/budgets, for adi_manage_budgets
+```
+
 ## Storing runs
 
 `WpdbRunStore`, `WpdbRunJournal`, `WpdbConversationStore` and `WpdbApprovalStore` keep the state of each run, what happened during it, what was said and what was approved, in four tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. What they hold is erased after a while (see below).
