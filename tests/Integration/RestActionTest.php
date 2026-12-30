@@ -369,7 +369,8 @@ it('prices a task without running anything', function (): void {
 it('shows what a waiting call would change, without writing it', function (): void {
     global $wpdb, $wp_rest_server;
 
-    $asker = ($this->as)('adi_approve');
+    // The preview is held to the rights of who asked: they can edit posts.
+    $asker = ($this->as)('adi_approve', 'edit_posts', 'edit_others_posts');
 
     $queued = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual(), occurrence: uniqid('', true)), new DateTimeImmutable, initiatedBy: $asker);
     $this->runs->add($queued);
