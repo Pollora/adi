@@ -205,3 +205,20 @@ it('writes and removes nothing once a purge erased what was there before', funct
         wp_delete_post($written->post, true);
     }
 });
+
+it('counts a restore the ability says failed as not done', function (): void {
+    $written = writtenRun([['post_title', 'New']]);
+
+    try {
+        // WordPress then refuses the write, and the ability answers false.
+        add_filter('wp_insert_post_empty_content', '__return_true');
+        $reversal = undoRun()->undo($written->run->id, $written->person);
+
+        expect($reversal->restored)->toBe(0)
+            ->and($reversal->unrestored[0]->why)->toBe('The ability reported a failure.')
+            ->and(($written->statuses)())->toBe([ChangeStatus::Undoing]);
+    } finally {
+        remove_filter('wp_insert_post_empty_content', '__return_true');
+        wp_delete_post($written->post, true);
+    }
+});
