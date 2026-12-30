@@ -9,6 +9,7 @@ use Pollora\Adi\Application\CancelRun;
 use Pollora\Adi\Application\ChangeSettings;
 use Pollora\Adi\Application\DecideApproval;
 use Pollora\Adi\Application\EstimateTask;
+use Pollora\Adi\Application\PreviewEdit;
 use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
@@ -92,7 +93,7 @@ beforeEach(function (): void {
             $runs,
             $approvals,
             static fn (): StartRun => new StartRun($agents, $runs, $dispatcher, $killSwitch),
-            static fn (): DecideApproval => new DecideApproval($runs, $journal, $approvals, $account, new SettleRun($runs, $journal, $approvals, $dispatcher), fourEyes: $fourEyes),
+            static fn (): DecideApproval => new DecideApproval($runs, $journal, $approvals, $account, new SettleRun($runs, $journal, $approvals, $dispatcher), fourEyes: $fourEyes, review: $gateway),
             static fn (): ApplyChangeset => new ApplyChangeset($agents, $runs, $journal, $changesets, $gateway, $account, $killSwitch, fourEyes: $fourEyes),
             static fn (): UndoRun => new UndoRun($runs, $journal, $changesets, new WpChangeReversal, $account),
             $account,
@@ -100,6 +101,7 @@ beforeEach(function (): void {
             static fn (): CancelRun => new CancelRun($runs, $journal, $account),
             static fn (): EstimateTask => new EstimateTask($agents, new ConfiguredModelRouter(['standard' => ['fake/model']]), new ConfiguredPricingSource(['fake/model' => ['input' => 1, 'output' => 2]]), $gateway, $runs),
             static fn (): ChangeSettings => new ChangeSettings($agents, $settings),
+            static fn (): PreviewEdit => new PreviewEdit($approvals, $runs, $gateway, $gateway),
         ))->register();
         rest_get_server();
     };
@@ -163,6 +165,8 @@ beforeEach(function (): void {
             '/tasks' => [Capability::RunTasks, ['agent' => $this->agent], 201],
             "/approvals/{$first}/approve" => [Capability::Approve, [], 200],
             "/approvals/{$second}/refuse" => [Capability::Approve, [], 200],
+            // The right to approve opens the route; the right to make the change is asked next.
+            "/approvals/{$first}/preview" => [Capability::Approve, ['arguments' => ['id' => $this->post, 'field' => 'post_title', 'value' => 'Other']], 409],
             // Both runs are on one post: the undo would make what was proposed stale.
             "/runs/{$proposed}/apply" => [Capability::Approve, [], 200],
             "/runs/{$written}/undo" => [Capability::Approve, [], 200],
@@ -365,7 +369,9 @@ it('prices a task without running anything', function (): void {
 it('shows what a waiting call would change, without writing it', function (): void {
     global $wpdb, $wp_rest_server;
 
-    $queued = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual(), occurrence: uniqid('', true)), new DateTimeImmutable, initiatedBy: 7);
+    $asker = ($this->as)('adi_approve');
+
+    $queued = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual(), occurrence: uniqid('', true)), new DateTimeImmutable, initiatedBy: $asker);
     $this->runs->add($queued);
     $this->runs->update($this->runs->update($queued->become(RunStatus::Running, new DateTimeImmutable))->become(RunStatus::AwaitingApproval, new DateTimeImmutable));
     $run = $queued->id;
@@ -389,7 +395,6 @@ it('shows what a waiting call would change, without writing it', function (): vo
         return array_column(rest_do_request($request)->get_data(), null, 'id')[$asked->id];
     };
 
-    ($this->as)('adi_approve');
     $seen = $read(false, false);
 
     expect($seen['justification'])->toBe('The title is unclear.')
@@ -398,7 +403,8 @@ it('shows what a waiting call would change, without writing it', function (): vo
         ->and($seen['may_approve'])->toBeTrue()
         ->and(($this->title)())->toBe('Old')
         ->and($this->changesets->of($run))->toBe([])
-        ->and($read(true, false)['justification'])->toBeNull();
+        ->and($read(true, false)['justification'])->toBeNull()
+        ->and($read(false, true)['may_approve'])->toBeFalse();
 });
 
 it('lists the dry runs that wait to be applied', function (): void {
@@ -437,4 +443,31 @@ it('keeps a budget as it was saved, and refuses settings it cannot read', functi
     $wpdb->update($wpdb->options, ['option_value' => '{"enabled":"no"}'], ['option_name' => WpdbSettingsStore::PREFIX.$this->agent]);
 
     expect(fn () => $this->settings->of($this->agent))->toThrow(InvalidAgentDefinitionException::class);
+});
+
+it('approves arguments a person changed, once checked, keeping what was asked', function (): void {
+    ($this->as)('adi_approve', 'edit_posts', 'edit_others_posts');
+    [, $approval] = ($this->waiting)();
+    $edited = ['id' => $this->post, 'field' => 'post_title', 'value' => 'Fixed by hand'];
+    $preview = ($this->post_to)("/approvals/{$approval}/preview", ['arguments' => $edited]);
+
+    expect($preview->get_status())->toBe(200)
+        ->and($preview->get_data()['changes'][0]['after'])->toBe(['post_title' => 'Fixed by hand'])
+        ->and(($this->title)())->toBe('Old')
+        ->and(($this->post_to)("/approvals/{$approval}/approve", ['arguments' => $edited])->get_status())->toBe(200);
+
+    $kept = $this->approvals->find($approval);
+
+    expect($kept?->editedArguments)->toBe($edited)
+        ->and($kept?->arguments)->toBe(['id' => $this->post]);
+});
+
+it('refuses changed arguments from who could not make the change', function (): void {
+    ($this->as)('adi_approve');
+    [, $approval] = ($this->waiting)();
+    $edited = ['id' => $this->post, 'field' => 'post_title', 'value' => 'Not mine to write'];
+
+    expect(($this->post_to)("/approvals/{$approval}/preview", ['arguments' => $edited])->get_status())->toBe(409)
+        ->and(($this->post_to)("/approvals/{$approval}/approve", ['arguments' => $edited])->get_status())->toBe(409)
+        ->and($this->approvals->find($approval)?->approved)->toBeNull();
 });

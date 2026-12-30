@@ -580,17 +580,24 @@ final readonly class ExecuteRun
 
             $tool = $this->definition($tools, $call->ability);
             $where = ['position' => $position, 'index' => $index, 'ability' => $call->ability];
+            // What the person approved, when they changed what was asked.
+            $approval = $asked[$index] ?? null;
+            $made = $approval?->approvedCall($call) ?? $call;
 
-            $this->record($run, RunEventType::ToolStarted, $where + ['arguments' => $call->arguments]);
+            $this->record($run, RunEventType::ToolStarted, $where + ['arguments' => $made->arguments]);
 
             $result = match (true) {
                 ! $call->readable => ToolResult::failure($call, 'The arguments of this call could not be read.'),
                 ! $tool instanceof ToolDefinition => ToolResult::failure($call, 'This ability is not available to this agent.'),
                 $this->simulates($run, $agent) && $tool->effect !== ToolEffect::Reads => $this->simulated($run, $call->at($position, $index)),
                 // Checked again where it runs: an earlier call of the same answer may have made it possible to publish.
-                ($asked[$index] ?? null)?->allows($call) !== true && $this->publishes($run, $tool, $call->at($position, $index)) => ToolResult::failure($call, 'This call publishes, which a person approves first. It was not run: make it again to ask them.'),
-                default => $this->tools->execute($call->at($position, $index), $run),
+                $approval?->allows($call) !== true && $this->publishes($run, $tool, $call->at($position, $index)) => ToolResult::failure($call, 'This call publishes, which a person approves first. It was not run: make it again to ask them.'),
+                default => $this->tools->execute($made->at($position, $index), $run),
             };
+
+            if ($made !== $call) {
+                $result = $this->edited($made, $result);
+            }
 
             $this->record($run, RunEventType::ToolCalled, $where + ($result->failed() ? ['error' => $result->error] : ['content' => $result->content]));
             $results[] = $result;
@@ -643,6 +650,22 @@ final readonly class ExecuteRun
         }
 
         return $run;
+    }
+
+    /**
+     * The model wrote other arguments: it is told what ran, or it would take its own
+     * to have been used.
+     */
+    private function edited(ToolCall $made, ToolResult $result): ToolResult
+    {
+        $note = 'The person who approved this call changed its arguments. These ran: '.json_encode(
+            $made->arguments,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE,
+        );
+
+        return $result->failed()
+            ? ToolResult::failure($made, $note.' '.$result->error)
+            : ToolResult::success($made, ['note' => $note, 'result' => $result->content]);
     }
 
     /**

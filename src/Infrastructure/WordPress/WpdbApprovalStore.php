@@ -101,18 +101,19 @@ final class WpdbApprovalStore implements ApprovalCounter, ApprovalStore
      *
      * @throws RunStoreException
      */
-    public function decide(string $id, bool $approved, int $by, DateTimeImmutable $at, string $comment, ?int $editorialOwner): bool
+    public function decide(string $id, bool $approved, int $by, DateTimeImmutable $at, string $comment, ?int $editorialOwner, ?array $edited = null): bool
     {
         [$clean] = Json::decode(Json::encode([$comment]));
 
         $changed = $this->database->query((string) $this->database->prepare(
-            "UPDATE %i SET approved = %d, decided_by = %d, decided_at = %s, comment = NULLIF(%s, ''), editorial_owner = NULLIF(%d, 0) WHERE id = %s AND approved IS NULL",
+            "UPDATE %i SET approved = %d, decided_by = %d, decided_at = %s, comment = NULLIF(%s, ''), editorial_owner = NULLIF(%d, 0), edited_arguments = NULLIF(%s, '') WHERE id = %s AND approved IS NULL",
             $this->schema->approvals(),
             (int) $approved,
             $by,
             $this->utc($at),
             mb_substr((string) $clean, 0, self::COMMENT_LENGTH),
             (int) $editorialOwner,
+            $edited === null ? '' : Json::encode($edited),
             $id,
         ));
 
@@ -213,6 +214,7 @@ final class WpdbApprovalStore implements ApprovalCounter, ApprovalStore
             $row['decided_at'] === null ? null : new DateTimeImmutable((string) $row['decided_at'], $utc),
             $row['comment'] === null ? null : (string) $row['comment'],
             $row['editorial_owner'] === null ? null : (int) $row['editorial_owner'],
+            ($row['edited_arguments'] ?? null) === null ? null : Json::decode((string) $row['edited_arguments']),
         ), (array) $rows));
     }
 

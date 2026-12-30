@@ -50,4 +50,14 @@ final class ApprovalException extends RuntimeException
     {
         return new self(sprintf('Approval request "%s" was already decided.', $id));
     }
+
+    public static function cannotEdit(): self
+    {
+        return new self('This site cannot check changed arguments: approve the call as asked, or refuse it.');
+    }
+
+    public static function invalidEdit(string $why): self
+    {
+        return new self(sprintf('The changed arguments cannot be approved. %s', $why));
+    }
 }

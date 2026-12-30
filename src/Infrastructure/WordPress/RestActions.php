@@ -11,6 +11,7 @@ use Pollora\Adi\Application\CancelRun;
 use Pollora\Adi\Application\ChangeSettings;
 use Pollora\Adi\Application\DecideApproval;
 use Pollora\Adi\Application\EstimateTask;
+use Pollora\Adi\Application\PreviewEdit;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
 use Pollora\Adi\Domain\Access\Capability;
@@ -18,6 +19,7 @@ use Pollora\Adi\Domain\Agent\AdminField;
 use Pollora\Adi\Domain\Agent\ApprovalRequirement;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\Unrestored;
 use Pollora\Adi\Domain\Exception\AgentStoppedException;
 use Pollora\Adi\Domain\Exception\ApprovalException;
@@ -56,6 +58,7 @@ final readonly class RestActions
      * @param  (Closure(): CancelRun)|null  $cancel  Without it, there is no route to cancel.
      * @param  (Closure(): EstimateTask)|null  $estimate  Without it, there is no route to price a task.
      * @param  (Closure(): ChangeSettings)|null  $settings  Without it, there is no route to change the settings of an agent.
+     * @param  (Closure(): PreviewEdit)|null  $preview  Without it, there is no route to preview changed arguments.
      */
     public function __construct(
         private AgentRegistry $agents,
@@ -70,6 +73,7 @@ final readonly class RestActions
         private ?Closure $cancel = null,
         private ?Closure $estimate = null,
         private ?Closure $settings = null,
+        private ?Closure $preview = null,
     ) {
         $this->account = $account;
         $this->route = new RestRoute($account);
@@ -113,8 +117,14 @@ final readonly class RestActions
 
         $comment = ['comment' => ['type' => 'string', 'maxLength' => 2000, 'default' => '']];
 
+        $arguments = ['arguments' => ['type' => 'object']];
+
         foreach (['approve' => true, 'refuse' => false] as $verb => $approved) {
-            $this->decision('/approvals/'.RestRoute::UUID.'/'.$verb, fn (WP_REST_Request $request): WP_REST_Response|WP_Error => $this->decideOn($request, $approved), $comment);
+            $this->decision('/approvals/'.RestRoute::UUID.'/'.$verb, fn (WP_REST_Request $request): WP_REST_Response|WP_Error => $this->decideOn($request, $approved), $comment + ($approved ? $arguments : []));
+        }
+
+        if ($this->preview instanceof Closure) {
+            $this->decision('/approvals/'.RestRoute::UUID.'/preview', $this->previewEdit(...), ['arguments' => ['type' => 'object', 'required' => true]]);
         }
 
         $this->decision('/runs/'.RestRoute::UUID.'/apply', $this->applyRun(...));
@@ -272,13 +282,41 @@ final readonly class RestActions
         try {
             $decide = ($this->decide)();
             $approved
-                ? $decide->approve($id, get_current_user_id(), (string) $request['comment'])
+                ? $decide->approve($id, get_current_user_id(), (string) $request['comment'], $request->has_param('arguments') ? (array) $request['arguments'] : null)
                 : $decide->refuse($id, get_current_user_id(), (string) $request['comment']);
         } catch (ApprovalException $error) {
             return $this->denied($error);
         }
 
         return new WP_REST_Response(['id' => $id, 'approved' => $approved]);
+    }
+
+    /**
+     * @param  WP_REST_Request<array<string, mixed>>  $request
+     */
+    private function previewEdit(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = (string) $request['id'];
+
+        if (! $this->preview instanceof Closure || ! $this->approvals->find($id) instanceof Approval) {
+            return RestRoute::notFound('There is no such approval request.');
+        }
+
+        /** @var array<string, mixed> $arguments */
+        $arguments = (array) $request['arguments'];
+
+        try {
+            $changes = ($this->preview)()->preview($id, $arguments, get_current_user_id());
+        } catch (ApprovalException $error) {
+            return $this->denied($error);
+        }
+
+        return new WP_REST_Response(['changes' => $changes === null ? null : array_map(static fn (Change $change): array => [
+            'type' => $change->type,
+            'object_id' => $change->objectId,
+            'before' => $change->before,
+            'after' => $change->after,
+        ], $changes)]);
     }
 
     /**

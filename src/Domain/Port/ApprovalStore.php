@@ -29,9 +29,10 @@ interface ApprovalStore
     /**
      * Write a decision, only if there is none: the first one stands.
      *
+     * @param  array<array-key, mixed>|null  $edited  Arguments put in place of those asked, kept with the decision.
      * @return bool False when the request was already decided, or does not exist.
      */
-    public function decide(string $id, bool $approved, int $by, DateTimeImmutable $at, string $comment, ?int $editorialOwner): bool;
+    public function decide(string $id, bool $approved, int $by, DateTimeImmutable $at, string $comment, ?int $editorialOwner, ?array $edited = null): bool;
 
     /**
      * The requests somebody can decide now, oldest first: those of runs still waiting.

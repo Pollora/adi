@@ -21,6 +21,8 @@ final readonly class Approval
      * @param  string  $fingerprint  What was asked, so that nothing else runs on this decision.
      * @param  bool|null  $approved  Null while nobody decided.
      * @param  int|null  $editorialOwner  Who takes editorial responsibility for an approved change.
+     * @param  array<array-key, mixed>|null  $editedArguments  What the person who approved made of the arguments; null when
+     *                                                         left as asked. `$arguments` stays what the agent asked.
      */
     public function __construct(
         public string $id,
@@ -36,6 +38,7 @@ final readonly class Approval
         public ?DateTimeImmutable $decidedAt = null,
         public ?string $comment = null,
         public ?int $editorialOwner = null,
+        public ?array $editedArguments = null,
     ) {}
 
     /**
@@ -52,6 +55,22 @@ final readonly class Approval
     public function allows(ToolCall $call): bool
     {
         return $this->approved === true && $this->asked($call);
+    }
+
+    /**
+     * The call to make once approved: the one asked, or with the arguments the person
+     * put in their place.
+     */
+    public function approvedCall(ToolCall $call): ToolCall
+    {
+        if ($this->editedArguments === null || ! $this->allows($call)) {
+            return $call;
+        }
+
+        /** @var array<string, mixed> $arguments */
+        $arguments = $this->editedArguments;
+
+        return new ToolCall($call->id, $call->ability, $arguments, $call->readable, $call->position, $call->index);
     }
 
     /**
