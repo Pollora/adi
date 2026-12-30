@@ -362,6 +362,10 @@ A cancelled run stops before its next model call or tool call; what it already w
 
 Approving, refusing, applying, undoing and cancelling are for a person signed in to the site: a request authenticated by an application password, which an assistant may hold, is refused. `applicationPasswordsMayDecide: true` allows it. By default, access tokens of `pollora/oauth-server` do not reach these routes: it holds them to the routes they were issued for (use 0.2.1 or later).
 
+## Stopping agents
+
+`StopAgents` refuses new runs and cancels the waiting ones; a running run stops before its next call. A person with `adi_kill_switch` calls it through `RestKillSwitch` (`POST adi/v1/kill-switch` with `action` `stop` or `resume`, and optionally `agent`), and `KillSwitchCommand` adds `wp adi stop [<agent>]` and `wp adi resume [<agent>]`.
+
 ## Testing agents
 
 `Adi::fake()` runs your agents with the real runtime, on responses written in advance: no model is called, no ability runs, nothing is stored. It works without WordPress. The assertions need PHPUnit, which Pest brings.
