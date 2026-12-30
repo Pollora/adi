@@ -16,10 +16,13 @@ use Pollora\Adi\Domain\Exception\ApprovalException;
 use Pollora\Adi\Domain\Exception\DispatchException;
 use Pollora\Adi\Domain\Model\Message;
 use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Domain\Port\Simulation;
+use Pollora\Adi\Domain\Port\ToolGateway;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEventType;
 use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Domain\Tool\ToolCall;
+use Pollora\Adi\Domain\Tool\ToolResult;
 use Pollora\Adi\Tests\Fixtures\RunDoubles;
 
 beforeEach(function (): void {
@@ -349,4 +352,44 @@ it('makes the call with the approved arguments, records them and tells the model
         ->and($made)->toBe(['id' => 9])
         ->and($this->doubles->conversations[$run->id][2]->toolResults[0]->content['note'])->toContain('changed its arguments', '{"id":9}')
         ->and($this->approvals->find($request->id)?->arguments)->toBe(['id' => 7]);
+});
+
+it('proposes the approved arguments when the agent only simulates since', function (): void {
+    $run = ($this->stopped)(($this->delete)());
+    [$request] = ($this->pending)();
+    $this->approvals->decide($request->id, true, 3, new DateTimeImmutable, '', 3, ['id' => 9]);
+    $this->agents = new AgentRegistry;
+    $this->agents->add((new AgentBuilder('writer'))->instructions('Write.')->uses('site/read', 'site/write', 'site/delete')->dryRun());
+    $gateway = new class($this->doubles) implements Simulation, ToolGateway
+    {
+        /** @var list<array<string, mixed>> */
+        public array $simulated = [];
+
+        public function __construct(private readonly RunDoubles $doubles) {}
+
+        public function describe(array $abilities): array
+        {
+            return $this->doubles->describe($abilities);
+        }
+
+        public function execute(ToolCall $call, Run $run): ToolResult
+        {
+            return $this->doubles->execute($call, $run);
+        }
+
+        public function simulate(ToolCall $call, Run $run): ToolResult
+        {
+            $this->simulated[] = $call->arguments;
+
+            return ToolResult::success($call, ['proposed' => true]);
+        }
+    };
+    (new ExecuteRun(
+        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $gateway, $this->doubles, $this->doubles, $this->doubles, $this->approvals,
+        now: fn () => $this->clock,
+    ))->execute($run->id);
+
+    expect($this->doubles->runs[$run->id]->status)->toBe(RunStatus::Completed)
+        ->and($this->doubles->executed)->toBe([])
+        ->and($gateway->simulated)->toBe([['id' => 9]]);
 });

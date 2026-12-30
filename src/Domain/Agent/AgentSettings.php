@@ -86,7 +86,7 @@ final readonly class AgentSettings
             profile: $agent->profile,
             budget: $budget,
             policy: $policy,
-            triggers: $this->triggers($agent->triggers, $agent->adminEditable),
+            triggers: $this->scheduled($agent->triggers, $agent->adminEditable),
             adminEditable: $agent->adminEditable,
             output: $agent->output,
             enabled: $this->switchesOff($agent->adminEditable) ? false : $agent->enabled,
@@ -104,8 +104,7 @@ final readonly class AgentSettings
     }
 
     /**
-     * What starts the agent: nothing when it is off, and the chosen schedule in place
-     * of the declared ones. Its other triggers stay as declared.
+     * What starts the agent: nothing when it is off.
      *
      * @param  list<Trigger>  $declared
      * @param  list<AdminField>  $editable
@@ -113,10 +112,19 @@ final readonly class AgentSettings
      */
     public function triggers(array $declared, array $editable): array
     {
-        if ($this->switchesOff($editable)) {
-            return [];
-        }
+        return $this->switchesOff($editable) ? [] : $this->scheduled($declared, $editable);
+    }
 
+    /**
+     * The triggers as chosen, on or off: the chosen schedule in place of the declared
+     * ones, the others as declared.
+     *
+     * @param  list<Trigger>  $declared
+     * @param  list<AdminField>  $editable
+     * @return list<Trigger>
+     */
+    public function scheduled(array $declared, array $editable): array
+    {
         if ($this->schedule === null || ! in_array(AdminField::Schedule, $editable, true)) {
             return $declared;
         }
