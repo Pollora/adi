@@ -366,6 +366,10 @@ Approving, refusing, applying, undoing and cancelling are for a person signed in
 
 `StopAgents` refuses new runs and cancels the waiting ones; a running run stops before its next call. A person with `adi_kill_switch` calls it through `RestKillSwitch` (`POST adi/v1/kill-switch` with `action` `stop` or `resume`, and optionally `agent`), and `KillSwitchCommand` adds `wp adi stop [<agent>]` and `wp adi resume [<agent>]`.
 
+## Models and retention set from the admin
+
+`EffectiveSettings` gives the models of each tier, the providers each kind of data may reach and the retention: a tier, a sensitivity or a retention set in code comes first; for the rest, what was saved applies. Route with `SettingsModelRouter`. Saved settings that cannot be read use no model and keep no content, and `retentionToPurge()` returns null: purge nothing then. `RestSiteSettings` gives `GET` and `POST adi/v1/settings` to those with `adi_manage_agents`.
+
 ## Testing agents
 
 `Adi::fake()` runs your agents with the real runtime, on responses written in advance: no model is called, no ability runs, nothing is stored. It works without WordPress. The assertions need PHPUnit, which Pest brings.

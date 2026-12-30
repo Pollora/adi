@@ -25,6 +25,9 @@ use WordPress\AiClient\Providers\Http\DTO\RequestOptions;
 use WordPress\AiClient\Providers\Http\Exception\ClientException;
 use WordPress\AiClient\Providers\Http\Exception\NetworkException;
 use WordPress\AiClient\Providers\Http\Exception\ServerException;
+use WordPress\AiClient\Providers\Models\DTO\ModelMetadata;
+use WordPress\AiClient\Providers\Models\DTO\SupportedOption;
+use WordPress\AiClient\Providers\Models\Enums\CapabilityEnum;
 use WordPress\AiClient\Providers\ProviderRegistry;
 use WordPress\AiClient\Results\DTO\GenerativeAiResult;
 use WordPress\AiClient\Tools\DTO\FunctionCall;
@@ -83,6 +86,55 @@ final class AiClientModelGateway implements ModelGateway
     }
 
     /**
+     * The providers set up on the site, with their models an agent can use: those that
+     * write text and call tools. Models are null when the provider does not answer.
+     * Asking calls the providers: keep the answer a while.
+     *
+     * @return list<array{id: string, name: string, models: list<array{id: string, name: string}>|null}>
+     */
+    public function providers(): array
+    {
+        $providers = [];
+
+        try {
+            $registry = $this->registry ?? AiClient::defaultRegistry();
+            $ids = $registry->getRegisteredProviderIds();
+        } catch (Throwable $error) {
+            error_log(sprintf('adi: the AI providers cannot be asked (%s)', $error::class));
+
+            return [];
+        }
+
+        foreach ($ids as $id) {
+            $name = $id;
+            $models = null;
+
+            try {
+                if (! $registry->isProviderConfigured($id)) {
+                    continue;
+                }
+
+                $class = $registry->getProviderClassName($id);
+                $name = $class::metadata()->getName();
+                $models = [];
+
+                foreach ($class::modelMetadataDirectory()->listModelMetadata() as $model) {
+                    if ($this->canCallTools($model)) {
+                        $models[] = ['id' => $model->getId(), 'name' => $model->getName()];
+                    }
+                }
+            } catch (Throwable $error) {
+                error_log(sprintf('adi: the models of "%s" cannot be listed (%s)', $id, $error::class));
+                $models = null;
+            }
+
+            $providers[] = ['id' => $id, 'name' => $name, 'models' => $models];
+        }
+
+        return $providers;
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function send(ModelRequest $request): ModelResponse
@@ -133,6 +185,14 @@ final class AiClientModelGateway implements ModelGateway
                 ? ModelCallException::temporary($model, $detail, $exception)
                 : ModelCallException::permanent($model, $detail, $exception);
         }
+    }
+
+    private function canCallTools(ModelMetadata $model): bool
+    {
+        $writes = array_filter($model->getSupportedCapabilities(), static fn (CapabilityEnum $capability): bool => $capability->isTextGeneration());
+        $tools = array_filter($model->getSupportedOptions(), static fn (SupportedOption $option): bool => $option->getName()->isFunctionDeclarations());
+
+        return $writes !== [] && $tools !== [];
     }
 
     /**
