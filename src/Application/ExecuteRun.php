@@ -299,6 +299,18 @@ final readonly class ExecuteRun
                     $this->ledger->debit($reservation, $cost);
                     $booked = true;
                 } catch (ModelCallException $error) {
+                    if ($error->cutShort) {
+                        // Paid for, with no usage to read: what was set aside for it is booked.
+                        // Traced first: a ledger that fails must not hide a paid call.
+                        $this->record($run, RunEventType::ModelCalled, $this->attempted($model, $reservation, $error->getMessage())
+                            + ['cost' => $reservation->amount->micros]);
+                        $this->ledger->debit($reservation, $reservation->amount);
+                        $booked = true;
+                        $this->runs->update($this->running($run->id)->step($reservation->amount, ($this->now)()));
+
+                        throw RunEnded::failed('The answer was stopped at a token limit.');
+                    }
+
                     $failure = $error->getMessage();
                     $booked = true;
                     // The provider may have billed an attempt that failed on our side: keep a trace of it.

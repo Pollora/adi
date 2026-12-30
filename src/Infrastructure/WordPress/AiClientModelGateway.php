@@ -15,6 +15,7 @@ use Pollora\Adi\Domain\Port\ModelGateway;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Domain\Tool\ToolDefinition;
 use Pollora\Adi\Domain\Tool\ToolResult;
+use stdClass;
 use Throwable;
 use WordPress\AiClient\AiClient;
 use WordPress\AiClient\Messages\DTO\Message as ClientMessage;
@@ -48,6 +49,9 @@ final class AiClientModelGateway implements ModelGateway
     private const array PASSING_STATUSES = [408, 409, 425, 429];
 
     private const int ERROR_DETAIL_LENGTH = 500;
+
+    /** The error core gives for an answer stopped at a limit of the model. */
+    private const string STOPPED_AT_LIMIT = 'prompt_token_limit_reached';
 
     /**
      * @param  ProviderRegistry|null  $registry  The providers of the site; those of the AI Client by default.
@@ -148,7 +152,50 @@ final class AiClientModelGateway implements ModelGateway
      */
     private function schema(array $schema): array
     {
-        return function_exists('wp_prepare_json_schema_for_client') ? wp_prepare_json_schema_for_client($schema) : $schema;
+        return $this->objects(function_exists('wp_prepare_json_schema_for_client') ? wp_prepare_json_schema_for_client($schema) : $schema);
+    }
+
+    /**
+     * PHP writes an empty object as `[]`, which is no schema: abilities with no
+     * property to declare often give one.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    private function objects(array $schema): array
+    {
+        if (($schema['properties'] ?? null) === []) {
+            $schema['properties'] = new stdClass;
+        } elseif (is_array($schema['properties'] ?? null)) {
+            $schema['properties'] = array_map($this->subschema(...), $schema['properties']);
+        }
+
+        foreach (['items', 'additionalProperties'] as $keyword) {
+            if (($schema[$keyword] ?? null) === [] || (is_array($schema[$keyword] ?? null) && ! array_is_list($schema[$keyword]))) {
+                $schema[$keyword] = $this->subschema($schema[$keyword]);
+            }
+        }
+
+        foreach (['anyOf', 'oneOf', 'allOf'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null)) {
+                $schema[$keyword] = array_map($this->subschema(...), $schema[$keyword]);
+            }
+        }
+
+        /** @var array<string, mixed> $schema */
+        return $schema;
+    }
+
+    /**
+     * A schema inside another one: an empty one allows anything, and is an object too.
+     */
+    private function subschema(mixed $schema): mixed
+    {
+        return match (true) {
+            $schema === [] => new stdClass,
+            is_array($schema) => $this->objects($schema),
+            default => $schema,
+        };
     }
 
     /**
@@ -275,6 +322,12 @@ final class AiClientModelGateway implements ModelGateway
         $data = $error->get_error_data();
         $status = is_array($data) ? (int) ($data['status'] ?? 0) : 0;
         $detail = sprintf('%s (%s %d)', $this->detail($error->get_error_message()), $code, $status);
+
+        // Some providers, Anthropic's among them, throw on a token limit rather than
+        // return what they have: core then gives an error.
+        if ($code === self::STOPPED_AT_LIMIT) {
+            return ModelCallException::cutShort($model, $detail);
+        }
 
         $passing = in_array($code, ['prompt_network_error', 'prompt_upstream_server_error'], true)
             || ($code === 'prompt_client_error' && in_array($status, self::PASSING_STATUSES, true));

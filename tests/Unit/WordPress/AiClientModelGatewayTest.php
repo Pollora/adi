@@ -190,6 +190,35 @@ it('says whether a failed call is worth trying again', function (string $code, i
     'too long' => ['prompt_token_limit_reached', 400, false],
 ]);
 
+it('tells a paid answer stopped at a token limit from a call that was refused', function (string $code, bool $cutShort): void {
+    $this->prompt->result = new WP_Error($code, 'Stopped.', ['status' => 400]);
+
+    expect(fn () => $this->gateway->send(modelRequest()))
+        ->toThrow(fn (ModelCallException $exception) => expect($exception->cutShort)->toBe($cutShort));
+})->with([
+    'token limit' => ['prompt_token_limit_reached', true],
+    'bad request' => ['prompt_client_error', false],
+]);
+
+it('declares an empty object of a schema as an object, not as a list', function (): void {
+    $this->gateway->send(modelRequest(
+        tools: [new ToolDefinition('site/list', 'List.', [
+            'type' => 'object',
+            'properties' => [
+                'filter' => ['type' => 'object', 'properties' => []],
+                'any' => [],
+                'bag' => ['type' => 'array', 'items' => [], 'additionalProperties' => []],
+                'rows' => ['type' => 'array', 'items' => ['anyOf' => [['type' => 'object', 'properties' => []]]]],
+            ],
+        ]), new ToolDefinition('site/ping', 'Ping.', ['type' => 'object', 'properties' => []])],
+    ));
+    [$list, $ping] = $this->prompt->calls['using_function_declarations'];
+
+    expect(json_encode($list->getParameters()['properties']))
+        ->toBe('{"filter":{"type":"object","properties":{}},"any":{},"bag":{"type":"array","items":{},"additionalProperties":{}},"rows":{"type":"array","items":{"anyOf":[{"type":"object","properties":{}}]}}}')
+        ->and(json_encode($ping->getParameters()['properties']))->toBe('{}');
+});
+
 it('keeps keys out of what a failure says', function (): void {
     $this->prompt->result = new WP_Error('prompt_client_error', 'Incorrect API key provided: sk-proj-aaaaaaaaaaaa', ['status' => 401]);
 
