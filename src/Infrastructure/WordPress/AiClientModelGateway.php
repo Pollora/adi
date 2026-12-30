@@ -22,6 +22,9 @@ use WordPress\AiClient\Messages\DTO\Message as ClientMessage;
 use WordPress\AiClient\Messages\DTO\MessagePart;
 use WordPress\AiClient\Messages\Enums\MessageRoleEnum;
 use WordPress\AiClient\Providers\Http\DTO\RequestOptions;
+use WordPress\AiClient\Providers\Http\Exception\ClientException;
+use WordPress\AiClient\Providers\Http\Exception\NetworkException;
+use WordPress\AiClient\Providers\Http\Exception\ServerException;
 use WordPress\AiClient\Providers\ProviderRegistry;
 use WordPress\AiClient\Results\DTO\GenerativeAiResult;
 use WordPress\AiClient\Tools\DTO\FunctionCall;
@@ -70,7 +73,7 @@ final class AiClientModelGateway implements ModelGateway
             $registry = $this->registry ?? AiClient::defaultRegistry();
 
             if (! $registry->isProviderConfigured($model->provider)) {
-                throw ModelCallException::permanent($model, 'the provider is not configured on this site.');
+                throw $this->unconfigured($registry, $model);
             }
 
             $options = new RequestOptions;
@@ -103,8 +106,39 @@ final class AiClientModelGateway implements ModelGateway
         } catch (ModelCallException $exception) {
             throw $exception;
         } catch (Throwable $exception) {
-            throw ModelCallException::permanent($model, $this->detail($exception->getMessage()), $exception);
+            $detail = $this->detail($exception->getMessage());
+
+            throw $this->passing($exception)
+                ? ModelCallException::temporary($model, $detail, $exception)
+                : ModelCallException::permanent($model, $detail, $exception);
         }
+    }
+
+    /**
+     * The registry says no for a list of models it could not fetch as it does for a
+     * missing key: the list is asked again to tell an outage from the latter.
+     */
+    private function unconfigured(ProviderRegistry $registry, ModelRef $model): ModelCallException
+    {
+        try {
+            $registry->getProviderClassName($model->provider)::modelMetadataDirectory()->listModelMetadata();
+        } catch (Throwable $exception) {
+            if ($this->passing($exception)) {
+                return ModelCallException::temporary($model, $this->detail($exception->getMessage()), $exception);
+            }
+        }
+
+        return ModelCallException::permanent($model, 'the provider is not configured on this site.');
+    }
+
+    /**
+     * Whether what the client threw can be gone on the next try.
+     */
+    private function passing(Throwable $exception): bool
+    {
+        return $exception instanceof NetworkException
+            || $exception instanceof ServerException
+            || ($exception instanceof ClientException && in_array($exception->getCode(), self::PASSING_STATUSES, true));
     }
 
     /**

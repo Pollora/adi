@@ -19,6 +19,9 @@ use WordPress\AiClient\Messages\Enums\MessagePartChannelEnum;
 use WordPress\AiClient\Messages\Enums\MessageRoleEnum;
 use WordPress\AiClient\Providers\DTO\ProviderMetadata;
 use WordPress\AiClient\Providers\Enums\ProviderTypeEnum;
+use WordPress\AiClient\Providers\Http\Exception\ClientException;
+use WordPress\AiClient\Providers\Http\Exception\NetworkException;
+use WordPress\AiClient\Providers\Http\Exception\ServerException;
 use WordPress\AiClient\Providers\Models\Contracts\ModelInterface;
 use WordPress\AiClient\Providers\Models\DTO\ModelMetadata;
 use WordPress\AiClient\Providers\ProviderRegistry;
@@ -231,6 +234,48 @@ it('asks no provider the site has not configured', function (): void {
 
     expect(fn () => $this->gateway->send(modelRequest()))->toThrow(ModelCallException::class, 'not configured')
         ->and($this->prompt->calls)->toBe([]);
+});
+
+/** A provider whose list of models fails as it is told to. */
+final class UnlistableProvider
+{
+    public static ?Throwable $failure = null;
+
+    public static function modelMetadataDirectory(): object
+    {
+        return new class
+        {
+            public function listModelMetadata(): array
+            {
+                return UnlistableProvider::$failure instanceof Throwable ? throw UnlistableProvider::$failure : [];
+            }
+        };
+    }
+}
+
+it('tells a provider it cannot reach from one that is not configured', function (?Throwable $failure, bool $retryable): void {
+    UnlistableProvider::$failure = $failure;
+    $this->registry->shouldReceive('isProviderConfigured')->andReturn(false);
+    $this->registry->shouldReceive('getProviderClassName')->with('acme')->andReturn(UnlistableProvider::class);
+
+    expect(fn () => $this->gateway->send(modelRequest()))
+        ->toThrow(fn (ModelCallException $exception) => expect($exception->retryable)->toBe($retryable));
+})->with([
+    'network' => [fn () => new NetworkException('Timed out.'), true],
+    'provider down' => [fn () => new ServerException('Overloaded.', 529), true],
+    'rate limit' => [fn () => new ClientException('Too many.', 429), true],
+    'bad key' => [fn () => new ClientException('Unauthorized.', 401), false],
+    'listed all the same' => [null, false],
+]);
+
+it('tries again a call whose client lost the network', function (): void {
+    $registry = Mockery::mock(ProviderRegistry::class);
+    $registry->shouldReceive('isProviderConfigured')->andReturn(true);
+    $registry->shouldReceive('getProviderModel')->andThrow(new NetworkException('Timed out.'));
+    $this->gateway = new AiClientModelGateway($registry);
+
+    expect(fn () => $this->gateway->send(modelRequest()))
+        ->toThrow(fn (ModelCallException $exception) => expect($exception->retryable)->toBeTrue());
 });
 
 it('turns whatever the client throws into a failed call', function (): void {
