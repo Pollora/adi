@@ -180,6 +180,19 @@ it('goes straight to the next model after a permanent error, and fails with the 
         ->and($this->waited)->toBe([]);
 });
 
+it('books what it set aside for an answer stopped at a token limit, and asks no other model', function (): void {
+    ($this->agent)();
+    $this->doubles->answers = [ModelCallException::cutShort(new ModelRef('one', 'first'), 'token limit')];
+    $run = ($this->execute)();
+
+    expect($run->status)->toBe(RunStatus::Failed)
+        ->and($run->reason)->toContain('output limit')
+        ->and($this->doubles->requests)->toHaveCount(1)
+        ->and($run->cost->micros)->toBeGreaterThan(0)
+        ->and($this->doubles->spent)->toEqual($run->cost)
+        ->and($this->doubles->reservations)->toBe(['reservation-0' => true]);
+});
+
 it('skips a model with no price', function (): void {
     ($this->agent)();
     $this->doubles->models = [new ModelRef('one', 'unpriced'), new ModelRef('two', 'second')];

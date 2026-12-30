@@ -299,6 +299,15 @@ final readonly class ExecuteRun
                     $this->ledger->debit($reservation, $cost);
                     $booked = true;
                 } catch (ModelCallException $error) {
+                    if ($error->cutShort) {
+                        // Paid for, with no usage to read: what was set aside for it is booked.
+                        $this->ledger->debit($reservation, $reservation->amount);
+                        $booked = true;
+                        $this->countCutShort($run, $model, $reservation, $error);
+
+                        throw RunEnded::failed('The answer was cut at the output limit.');
+                    }
+
                     $failure = $error->getMessage();
                     $booked = true;
                     // The provider may have billed an attempt that failed on our side: keep a trace of it.
@@ -379,6 +388,16 @@ final readonly class ExecuteRun
         if (! $this->runs->update($this->running($run->id)->step($cost, ($this->now)())) instanceof Run) {
             throw RunEnded::failed('The run changed while its cost was recorded.');
         }
+    }
+
+    /**
+     * Keep the trace and the cost of an answer that could not be read.
+     */
+    private function countCutShort(Run $run, ModelRef $model, Reservation $reservation, ModelCallException $error): void
+    {
+        $this->record($run, RunEventType::ModelCalled, $this->attempted($model, $reservation, $error->getMessage())
+            + ['cost' => $reservation->amount->micros]);
+        $this->runs->update($this->running($run->id)->step($reservation->amount, ($this->now)()));
     }
 
     /**
