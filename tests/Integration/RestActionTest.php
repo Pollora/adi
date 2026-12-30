@@ -369,7 +369,9 @@ it('prices a task without running anything', function (): void {
 it('shows what a waiting call would change, without writing it', function (): void {
     global $wpdb, $wp_rest_server;
 
-    $queued = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual(), occurrence: uniqid('', true)), new DateTimeImmutable, initiatedBy: 7);
+    $asker = ($this->as)('adi_approve');
+
+    $queued = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual(), occurrence: uniqid('', true)), new DateTimeImmutable, initiatedBy: $asker);
     $this->runs->add($queued);
     $this->runs->update($this->runs->update($queued->become(RunStatus::Running, new DateTimeImmutable))->become(RunStatus::AwaitingApproval, new DateTimeImmutable));
     $run = $queued->id;
@@ -393,7 +395,6 @@ it('shows what a waiting call would change, without writing it', function (): vo
         return array_column(rest_do_request($request)->get_data(), null, 'id')[$asked->id];
     };
 
-    ($this->as)('adi_approve');
     $seen = $read(false, false);
 
     expect($seen['justification'])->toBe('The title is unclear.')
@@ -402,7 +403,8 @@ it('shows what a waiting call would change, without writing it', function (): vo
         ->and($seen['may_approve'])->toBeTrue()
         ->and(($this->title)())->toBe('Old')
         ->and($this->changesets->of($run))->toBe([])
-        ->and($read(true, false)['justification'])->toBeNull();
+        ->and($read(true, false)['justification'])->toBeNull()
+        ->and($read(false, true)['may_approve'])->toBeFalse();
 });
 
 it('lists the dry runs that wait to be applied', function (): void {
