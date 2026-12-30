@@ -19,6 +19,7 @@ use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\Reviewers;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunStore;
+use Pollora\Adi\Domain\Port\UndoableChangesets;
 use Pollora\Adi\Domain\Run\Retention;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
@@ -68,11 +69,20 @@ final readonly class ApplyChangeset
     public function apply(string $runId, int $userId): Application
     {
         $run = $this->allowedRun($runId, $userId);
+
+        // An undo of the run reads and writes the same changes.
+        return $this->changesets instanceof UndoableChangesets
+            ? $this->changesets->exclusively($run->id, fn (): Application => $this->make($run, $userId))
+            : $this->make($run, $userId);
+    }
+
+    private function make(Run $run, int $userId): Application
+    {
         $calls = $this->proposed($run);
 
         foreach ($calls as [$call, $changes]) {
             if (($why = $this->application->refusal($call, $run, $changes)) !== null) {
-                throw ChangesetException::refused($runId, $call->ability, $why);
+                throw ChangesetException::refused($run->id, $call->ability, $why);
             }
         }
 
@@ -142,7 +152,7 @@ final readonly class ApplyChangeset
         $oldest = $this->retention->pendingCutoff(($this->now)());
 
         foreach ($this->changesets->of($run->id) as $change) {
-            if ($change->status === ChangeStatus::Applying) {
+            if (in_array($change->status, [ChangeStatus::Applying, ChangeStatus::Undoing], true)) {
                 throw ChangesetException::underway($run->id);
             }
 

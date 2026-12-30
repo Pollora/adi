@@ -18,4 +18,6 @@ enum RunEventType: string
     case ApprovalDecided = 'approval_decided';
     /** A person asked to apply what a dry run proposed; its calls follow. */
     case ChangesetApplied = 'changeset_applied';
+    /** A person asked to take back what the run wrote. */
+    case ChangesetUndone = 'changeset_undone';
 }
