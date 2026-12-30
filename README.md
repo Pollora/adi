@@ -290,6 +290,41 @@ An undo that stops part way, on a refusal or a dead process, is asked again and 
 
 Only `adi_approve` is enforced by adi today. `StartRun` and `StopAgents` have no user to check, triggers included: code that lets someone call them checks `(new AgentAccount)->may($userId, Capability::RunTasks)` first. An approved call acts with the rights of the agent and of who asked for the run, not of who approved it: an editor can approve what their own role would not let them do. An agent user holds none of these rights, whatever role it is given, once `AgentAccount` is registered.
 
+## REST API
+
+`adi/v1` is what AdiTrainer and integrations use. Register both halves when your code boots:
+
+```php
+$fourEyes = false; // give the same answer to both use cases below
+
+(new RestApi($agents, $runs, $journal, $approvals, $changesets))->register();
+
+(new RestActions(
+    $agents,
+    $runs,
+    $approvals,
+    start: fn () => new StartRun($agents, $runs, new WordPressDispatcher, $killSwitch),
+    decide: fn () => new DecideApproval($runs, $journal, $approvals, new AgentAccount, $settle, fourEyes: $fourEyes),
+    apply: fn () => new ApplyChangeset($agents, $runs, $journal, $changesets, $gateway, new AgentAccount, $killSwitch, $retention, fourEyes: $fourEyes),
+    undo: fn () => new UndoRun($runs, $journal, $changesets, new WpChangeReversal, new AgentAccount),
+))->register();
+```
+
+| Route | Right |
+|---|---|
+| `GET /agents`, `GET /agents/{id}` | `adi_view` |
+| `GET /runs` (`agent`, `status`, `page`, `per_page`), `GET /runs/{id}` | `adi_view` |
+| `GET /runs/{id}/changes`, `GET /approvals` | `adi_approve` |
+| `POST /tasks` (`agent`, `inputs`, `dry_run`, `key`) | `adi_run_tasks` |
+| `POST /approvals/{id}/approve`, `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
+| `POST /runs/{id}/apply`, `POST /runs/{id}/undo` | `adi_approve` |
+
+The users of agents are refused everywhere, whatever their role. Without `adi_approve`, a run shows no inputs, and its events no arguments, results or reasons.
+
+A task is given in the name of the signed in person, whose rights bound the run. Sent twice with the same `key`, it starts once.
+
+Approving, refusing, applying and undoing are for a person signed in to the site: a request authenticated by an application password, which an assistant may hold, is refused. `applicationPasswordsMayDecide: true` allows it. Access tokens of `pollora/oauth-server` do not reach these routes.
+
 ## Testing agents
 
 `Adi::fake()` runs your agents with the real runtime, on responses written in advance: no model is called, no ability runs, nothing is stored. It works without WordPress. The assertions need PHPUnit, which Pest brings.

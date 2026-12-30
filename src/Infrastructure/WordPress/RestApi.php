@@ -33,13 +33,9 @@ use WP_REST_Server;
  */
 final readonly class RestApi
 {
-    public const string NAMESPACE = 'adi/v1';
-
-    private const string UUID = '(?P<id>[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})';
-
-    private const string AGENT = '(?P<id>[a-z0-9]+(?:-[a-z0-9]+)*)';
-
     private const int PAGE_LIMIT = 100;
+
+    private RestRoute $route;
 
     public function __construct(
         private AgentRegistry $agents,
@@ -48,30 +44,28 @@ final readonly class RestApi
         private ApprovalStore $approvals,
         private ChangesetStore $changesets,
         private AgentAccount $account = new AgentAccount,
-    ) {}
+    ) {
+        $this->route = new RestRoute($account);
+    }
 
     /**
      * Call once when your code boots.
      */
     public function register(): void
     {
-        if (did_action('rest_api_init') > 0) {
-            $this->routes();
-        } else {
-            add_action('rest_api_init', $this->routes(...));
-        }
+        $this->route->onInit($this->routes(...));
     }
 
     private function routes(): void
     {
         $this->read('/agents', Capability::View, $this->agents(...));
-        $this->read('/agents/'.self::AGENT, Capability::View, $this->agent(...));
+        $this->read('/agents/(?P<id>'.RestRoute::AGENT.')', Capability::View, $this->agent(...));
         $this->read('/runs', Capability::View, $this->runs(...), $this->paging() + [
             'agent' => ['type' => 'string', 'maxLength' => 191],
             'status' => ['type' => 'string', 'enum' => array_column(RunStatus::cases(), 'value')],
         ]);
-        $this->read('/runs/'.self::UUID, Capability::View, $this->run(...));
-        $this->read('/runs/'.self::UUID.'/changes', Capability::Approve, $this->changes(...));
+        $this->read('/runs/'.RestRoute::UUID, Capability::View, $this->run(...));
+        $this->read('/runs/'.RestRoute::UUID.'/changes', Capability::Approve, $this->changes(...));
         $this->read('/approvals', Capability::Approve, $this->approvals(...), ['per_page' => $this->paging()['per_page']]);
     }
 
@@ -82,23 +76,7 @@ final readonly class RestApi
      */
     private function read(string $route, Capability $capability, Closure $answer, array $arguments = []): void
     {
-        register_rest_route(self::NAMESPACE, $route, [
-            'methods' => WP_REST_Server::READABLE,
-            'permission_callback' => fn (): true|WP_Error => $this->account->may(get_current_user_id(), $capability)
-                ? true
-                : new WP_Error('adi_forbidden', 'You are not allowed to do this.', ['status' => rest_authorization_required_code()]),
-            'callback' => function (WP_REST_Request $request) use ($answer): WP_REST_Response|WP_Error {
-                try {
-                    return $answer($request);
-                } catch (Throwable $error) {
-                    // A message may hold a query or a path: it goes to the log only.
-                    error_log(sprintf('adi: REST %s failed (%s at %s:%d)', $request->get_route(), $error::class, $error->getFile(), $error->getLine()));
-
-                    return new WP_Error('adi_error', 'The request could not be answered.', ['status' => 500]);
-                }
-            },
-            'args' => $arguments,
-        ]);
+        $this->route->add(WP_REST_Server::READABLE, $route, $capability, $answer, $arguments);
     }
 
     /**
@@ -124,7 +102,7 @@ final readonly class RestApi
     {
         $id = (string) $request['id'];
 
-        return $this->agents->has($id) ? new WP_REST_Response($this->describeAgent($id)) : $this->notFound('There is no such agent.');
+        return $this->agents->has($id) ? new WP_REST_Response($this->describeAgent($id)) : RestRoute::notFound('There is no such agent.');
     }
 
     /**
@@ -180,7 +158,7 @@ final readonly class RestApi
         $run = $this->runs->find((string) $request['id']);
 
         if (! $run instanceof Run) {
-            return $this->notFound('There is no such run.');
+            return RestRoute::notFound('There is no such run.');
         }
 
         $approver = $this->account->may(get_current_user_id(), Capability::Approve);
@@ -223,7 +201,7 @@ final readonly class RestApi
         $run = $this->runs->find((string) $request['id']);
 
         if (! $run instanceof Run) {
-            return $this->notFound('There is no such run.');
+            return RestRoute::notFound('There is no such run.');
         }
 
         return new WP_REST_Response(array_map(static fn (RecordedChange $change): array => [
@@ -252,10 +230,5 @@ final readonly class RestApi
             'arguments' => (object) $approval->arguments,
             'requested_at' => $approval->requestedAt->format(DATE_ATOM),
         ], $this->approvals->pending((int) $request['per_page'])));
-    }
-
-    private function notFound(string $message): WP_Error
-    {
-        return new WP_Error('adi_not_found', $message, ['status' => 404]);
     }
 }
