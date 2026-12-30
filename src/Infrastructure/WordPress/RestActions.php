@@ -7,6 +7,7 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 use Closure;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ApplyChangeset;
+use Pollora\Adi\Application\CancelRun;
 use Pollora\Adi\Application\DecideApproval;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
@@ -45,6 +46,7 @@ final readonly class RestActions
      * @param  Closure(): ApplyChangeset  $apply
      * @param  Closure(): UndoRun  $undo
      * @param  bool  $applicationPasswordsMayDecide  Let an integration approve, apply and undo.
+     * @param  (Closure(): CancelRun)|null  $cancel  Without it, there is no route to cancel.
      */
     public function __construct(
         private AgentRegistry $agents,
@@ -56,6 +58,7 @@ final readonly class RestActions
         private Closure $undo,
         AgentAccount $account = new AgentAccount,
         private bool $applicationPasswordsMayDecide = false,
+        private ?Closure $cancel = null,
     ) {
         $this->route = new RestRoute($account);
     }
@@ -85,6 +88,10 @@ final readonly class RestActions
 
         $this->decision('/runs/'.RestRoute::UUID.'/apply', $this->applyRun(...));
         $this->decision('/runs/'.RestRoute::UUID.'/undo', $this->undoRun(...));
+
+        if ($this->cancel instanceof Closure) {
+            $this->decision('/runs/'.RestRoute::UUID.'/cancel', $this->cancelRun(...));
+        }
     }
 
     /**
@@ -213,6 +220,26 @@ final readonly class RestActions
         return $reversal->restored === 0 && $reversal->conflicts !== []
             ? new WP_Error('adi_conflict', 'Something changed since the run: nothing was undone.', ['status' => 409] + $body)
             : new WP_REST_Response($body);
+    }
+
+    /**
+     * @param  WP_REST_Request<array<string, mixed>>  $request
+     */
+    private function cancelRun(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $id = (string) $request['id'];
+
+        if (! $this->cancel instanceof Closure || ! $this->runs->find($id) instanceof Run) {
+            return RestRoute::notFound('There is no such run.');
+        }
+
+        try {
+            $run = ($this->cancel)()->cancel($id, get_current_user_id());
+        } catch (ApprovalException $error) {
+            return $this->denied($error);
+        }
+
+        return new WP_REST_Response(['id' => $run->id, 'status' => $run->status->value]);
     }
 
     private function denied(ApprovalException $error): WP_Error

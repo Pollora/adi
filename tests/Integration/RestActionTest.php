@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Pollora\Adi\AgentBuilder;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ApplyChangeset;
+use Pollora\Adi\Application\CancelRun;
 use Pollora\Adi\Application\DecideApproval;
 use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\StartRun;
@@ -81,6 +82,7 @@ beforeEach(function (): void {
             static fn (): UndoRun => new UndoRun($runs, $journal, $changesets, new WpChangeReversal, $account),
             $account,
             $passwords,
+            static fn (): CancelRun => new CancelRun($runs, $journal, $account),
         ))->register();
         rest_get_server();
     };
@@ -137,6 +139,8 @@ beforeEach(function (): void {
         [, $second] = ($this->waiting)();
         $written = ($this->ran)();
         $proposed = ($this->ran)(true);
+        [$third] = ($this->waiting)();
+        $this->cancellable = $third;
 
         return [
             '/tasks' => [Capability::RunTasks, ['agent' => $this->agent], 201],
@@ -145,6 +149,7 @@ beforeEach(function (): void {
             // Both runs are on one post: the undo would make what was proposed stale.
             "/runs/{$proposed}/apply" => [Capability::Approve, [], 200],
             "/runs/{$written}/undo" => [Capability::Approve, [], 200],
+            "/runs/{$third}/cancel" => [Capability::Approve, [], 200],
         ];
     };
     $this->untouched = function (array $routes): void {
@@ -158,9 +163,10 @@ beforeEach(function (): void {
 
         $proposed = (new RunSchema($wpdb))->changesets();
 
-        expect(($this->title)())->toBe('New')
+        expect($this->runs->find($this->cancellable)->status)->toBe(RunStatus::AwaitingApproval)
+            ->and(($this->title)())->toBe('New')
             ->and((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i c INNER JOIN %i r ON r.id = c.run_id WHERE r.agent_id = %s AND c.status = %s', $proposed, (new RunSchema($wpdb))->runs(), $this->agent, 'pending')))->toBe(1)
-            ->and((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE agent_id = %s', (new RunSchema($wpdb))->runs(), $this->agent)))->toBe(4);
+            ->and((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE agent_id = %s', (new RunSchema($wpdb))->runs(), $this->agent)))->toBe(5);
     };
 });
 
@@ -314,4 +320,14 @@ it('says what went wrong with a decision, an apply and an undo', function (): vo
 
     expect(($this->post_to)("/runs/{$written}/undo")->get_data())->toBe(['restored' => 1, 'complete' => true, 'unrestored' => [], 'conflicts' => []])
         ->and(($this->post_to)("/runs/{$written}/undo")->get_status())->toBe(409);
+});
+
+it('cancels a waiting run once, and takes its request off the inbox', function (): void {
+    [$run, $approval] = ($this->waiting)();
+    ($this->as)('adi_approve');
+
+    expect(($this->post_to)("/runs/{$run}/cancel")->get_data()['status'])->toBe('cancelled')
+        ->and(array_column($this->approvals->pending(100), 'id'))->not->toContain($approval)
+        ->and(($this->post_to)("/runs/{$run}/cancel")->get_status())->toBe(409)
+        ->and(($this->post_to)('/runs/'.wp_generate_uuid4().'/cancel')->get_status())->toBe(404);
 });

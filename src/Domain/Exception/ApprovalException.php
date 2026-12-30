@@ -41,6 +41,11 @@ final class ApprovalException extends RuntimeException
         return new self(sprintf('Run "%s" no longer waits for a decision.', $runId));
     }
 
+    public static function runNotCancellable(string $runId): self
+    {
+        return new self(sprintf('Run "%s" cannot be cancelled: it is over, unknown, or changing.', $runId));
+    }
+
     public static function alreadyDecided(string $id): self
     {
         return new self(sprintf('Approval request "%s" was already decided.', $id));

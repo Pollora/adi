@@ -11,9 +11,11 @@ use Pollora\Adi\Domain\Agent\TriggerType;
 use Pollora\Adi\Domain\Exception\RunStoreException;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\RunReader;
+use Pollora\Adi\Domain\Port\RunSearch;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
+use Pollora\Adi\Domain\Run\RunFilter;
 use Pollora\Adi\Domain\Run\RunStatus;
 use wpdb;
 
@@ -23,7 +25,7 @@ use wpdb;
  * The database decides between two processes: the idempotency key is unique,
  * and a run is only changed by a writer who read its latest version.
  */
-final class WpdbRunStore implements RunReader, RunStore
+final class WpdbRunStore implements RunReader, RunSearch, RunStore
 {
     /** Characters of a reason kept: under the 65535 bytes of its column, whatever they are. */
     private const int REASON_LENGTH = 2000;
@@ -113,7 +115,27 @@ final class WpdbRunStore implements RunReader, RunStore
      */
     public function page(?string $agentId, ?RunStatus $status, int $limit, int $offset): array
     {
-        [$where, $values] = $this->filter($agentId, $status);
+        return $this->matching(new RunFilter($agentId, $status), $limit, $offset);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function count(?string $agentId, ?RunStatus $status): int
+    {
+        return $this->total(new RunFilter($agentId, $status));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function matching(RunFilter $filter, int $limit, int $offset): array
+    {
+        [$where, $values] = $this->filter($filter);
         $rows = $this->database->get_results((string) $this->database->prepare(
             'SELECT * FROM %i'.$where.' ORDER BY queued_at DESC, id DESC LIMIT %d OFFSET %d',
             $this->schema->runs(),
@@ -132,9 +154,9 @@ final class WpdbRunStore implements RunReader, RunStore
      *
      * @throws RunStoreException
      */
-    public function count(?string $agentId, ?RunStatus $status): int
+    public function total(RunFilter $filter): int
     {
-        [$where, $values] = $this->filter($agentId, $status);
+        [$where, $values] = $this->filter($filter);
         $count = $this->database->get_var((string) $this->database->prepare('SELECT COUNT(*) FROM %i'.$where, $this->schema->runs(), ...$values));
 
         if ($this->database->last_error !== '') {
@@ -255,18 +277,35 @@ final class WpdbRunStore implements RunReader, RunStore
     /**
      * @return array{literal-string, list<string>} The clause, made of fixed words, and what fills it.
      */
-    private function filter(?string $agentId, ?RunStatus $status): array
+    private function filter(RunFilter $filter): array
     {
         $clauses = [];
         $values = [];
-        if ($agentId !== null) {
+
+        if ($filter->agentId !== null) {
             $clauses[] = 'agent_id = %s';
-            $values[] = $agentId;
+            $values[] = $filter->agentId;
         }
 
-        if ($status instanceof RunStatus) {
+        if ($filter->status instanceof RunStatus) {
             $clauses[] = 'status = %s';
-            $values[] = $status->value;
+            $values[] = $filter->status->value;
+        }
+
+        if ($filter->from instanceof DateTimeImmutable) {
+            $clauses[] = 'queued_at >= %s';
+            $values[] = $this->utc($filter->from);
+        }
+
+        if ($filter->to instanceof DateTimeImmutable) {
+            $clauses[] = 'queued_at <= %s';
+            $values[] = $this->utc($filter->to);
+        }
+
+        if ($filter->objectType !== null) {
+            $object = $filter->objectId === null ? '' : ' AND object_id = %s';
+            $clauses[] = 'id IN (SELECT run_id FROM %i WHERE object_type = %s'.$object.')';
+            array_push($values, $this->schema->changesets(), $filter->objectType, ...($filter->objectId === null ? [] : [$filter->objectId]));
         }
 
         return [$clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses), $values];

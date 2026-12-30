@@ -297,7 +297,7 @@ Only `adi_approve` is enforced by adi today. `StartRun` and `StopAgents` have no
 ```php
 $fourEyes = false; // give the same answer to both use cases below
 
-(new RestApi($agents, $runs, $journal, $approvals, $changesets))->register();
+(new RestApi($agents, $runs, $journal, $approvals, $changesets, redacted: $retention->redacted))->register();
 
 (new RestActions(
     $agents,
@@ -307,23 +307,27 @@ $fourEyes = false; // give the same answer to both use cases below
     decide: fn () => new DecideApproval($runs, $journal, $approvals, new AgentAccount, $settle, fourEyes: $fourEyes),
     apply: fn () => new ApplyChangeset($agents, $runs, $journal, $changesets, $gateway, new AgentAccount, $killSwitch, $retention, fourEyes: $fourEyes),
     undo: fn () => new UndoRun($runs, $journal, $changesets, new WpChangeReversal, new AgentAccount),
+    cancel: fn () => new CancelRun($runs, $journal, new AgentAccount),
 ))->register();
 ```
 
 | Route | Right |
 |---|---|
 | `GET /agents`, `GET /agents/{id}` | `adi_view` |
-| `GET /runs` (`agent`, `status`, `page`, `per_page`), `GET /runs/{id}` | `adi_view` |
+| `GET /runs` (`agent`, `status`, `from`, `to`, `page`, `per_page`), `GET /runs/{id}` | `adi_view` |
+| `GET /runs?object_type=…&object_id=…`, the runs that changed an object | `adi_approve` |
 | `GET /runs/{id}/changes`, `GET /approvals` | `adi_approve` |
 | `POST /tasks` (`agent`, `inputs`, `dry_run`, `key`) | `adi_run_tasks` |
 | `POST /approvals/{id}/approve`, `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
-| `POST /runs/{id}/apply`, `POST /runs/{id}/undo` | `adi_approve` |
+| `POST /runs/{id}/apply`, `POST /runs/{id}/undo`, `POST /runs/{id}/cancel` | `adi_approve` |
 
 The users of agents are refused everywhere, whatever their role. Without `adi_approve`, a run shows no inputs and no reason, and its events no arguments, results or reasons.
 
 A task is given in the name of the signed in person, whose rights bound the run. The same task sent twice with the same `key` starts once.
 
-Approving, refusing, applying and undoing are for a person signed in to the site: a request authenticated by an application password, which an assistant may hold, is refused. `applicationPasswordsMayDecide: true` allows it. By default, access tokens of `pollora/oauth-server` do not reach these routes: it holds them to the routes they were issued for (use 0.2.1 or later).
+A cancelled run stops before its next model call or tool call; what it already wrote stays until undone. On a site whose `Retention` is redacted, a run never shows its inputs.
+
+Approving, refusing, applying, undoing and cancelling are for a person signed in to the site: a request authenticated by an application password, which an assistant may hold, is refused. `applicationPasswordsMayDecide: true` allows it. By default, access tokens of `pollora/oauth-server` do not reach these routes: it holds them to the routes they were issued for (use 0.2.1 or later).
 
 ## Testing agents
 
