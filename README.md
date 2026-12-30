@@ -297,7 +297,7 @@ Only `adi_approve` is enforced by adi today. `StartRun` and `StopAgents` have no
 ```php
 $fourEyes = false; // give the same answer to both use cases below
 
-(new RestApi($agents, $runs, $journal, $approvals, $changesets, redacted: $retention->redacted))->register();
+(new RestApi($agents, $runs, $journal, $approvals, $changesets, redacted: $retention->redacted, budgets: $ledger, killSwitch: $killSwitch))->register();
 
 (new RestActions(
     $agents,
@@ -314,6 +314,7 @@ $fourEyes = false; // give the same answer to both use cases below
 | Route | Right |
 |---|---|
 | `GET /agents`, `GET /agents/{id}` | `adi_view` |
+| `GET /status?since=…`: stop of all agents, runs by state since then, pending approvals, spending of the month | `adi_view` |
 | `GET /runs` (`agent`, `status`, `from`, `to`, `page`, `per_page`), `GET /runs/{id}` | `adi_view` |
 | `GET /runs?object_type=…&object_id=…`, the runs that changed an object | `adi_approve` |
 | `GET /runs/{id}/changes`, `GET /approvals` | `adi_approve` |

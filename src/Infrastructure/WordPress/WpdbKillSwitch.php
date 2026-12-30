@@ -6,6 +6,7 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 
 use Pollora\Adi\Domain\Exception\KillSwitchException;
 use Pollora\Adi\Domain\Port\KillSwitch;
+use Pollora\Adi\Domain\Port\StopState;
 use wpdb;
 
 /**
@@ -15,7 +16,7 @@ use wpdb;
  * the options it read when it started. One row per stop, so that two administrators
  * cannot undo each other by rewriting a list.
  */
-final readonly class WpdbKillSwitch implements KillSwitch
+final readonly class WpdbKillSwitch implements KillSwitch, StopState
 {
     private const string ALL = 'adi_stop';
 
@@ -59,6 +60,17 @@ final readonly class WpdbKillSwitch implements KillSwitch
         ));
 
         // A count is never null: null means the question was not answered.
+        if ($stops === null || $this->database->last_error !== '') {
+            throw KillSwitchException::readFailed($this->database->last_error);
+        }
+
+        return (int) $stops > 0;
+    }
+
+    public function stopsAll(): bool
+    {
+        $stops = $this->database->get_var($this->database->prepare('SELECT COUNT(*) FROM %i WHERE option_name = %s', $this->database->options, $this->name(null)));
+
         if ($stops === null || $this->database->last_error !== '') {
             throw KillSwitchException::readFailed($this->database->last_error);
         }

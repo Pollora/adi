@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Exception\RunStoreException;
+use Pollora\Adi\Domain\Port\ApprovalCounter;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Run\RunStatus;
 use wpdb;
@@ -15,7 +16,7 @@ use wpdb;
 /**
  * Approval requests and decisions in the database of the site.
  */
-final class WpdbApprovalStore implements ApprovalStore
+final class WpdbApprovalStore implements ApprovalCounter, ApprovalStore
 {
     /** Characters of a comment kept: under the 65535 bytes of its column, whatever they are. */
     private const int COMMENT_LENGTH = 2000;
@@ -120,6 +121,27 @@ final class WpdbApprovalStore implements ApprovalStore
         }
 
         return $changed === 1;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function pendingCount(): int
+    {
+        $count = $this->database->get_var((string) $this->database->prepare(
+            'SELECT COUNT(*) FROM %i a INNER JOIN %i r ON r.id = a.run_id WHERE a.approved IS NULL AND r.status = %s',
+            $this->schema->approvals(),
+            $this->schema->runs(),
+            RunStatus::AwaitingApproval->value,
+        ));
+
+        if ($count === null || $this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return (int) $count;
     }
 
     /**

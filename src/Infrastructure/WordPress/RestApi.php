@@ -9,14 +9,21 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Access\Capability;
+use Pollora\Adi\Domain\Agent\AgentDefinition;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Budget\Spending;
 use Pollora\Adi\Domain\Change\RecordedChange;
+use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Domain\Port\ApprovalCounter;
 use Pollora\Adi\Domain\Port\ApprovalStore;
+use Pollora\Adi\Domain\Port\BudgetReader;
 use Pollora\Adi\Domain\Port\ChangesetStore;
+use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunSearch;
 use Pollora\Adi\Domain\Port\RunStore;
+use Pollora\Adi\Domain\Port\StopState;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunFilter;
@@ -44,10 +51,12 @@ final readonly class RestApi
         private AgentRegistry $agents,
         private RunStore&RunSearch $runs,
         private RunJournal $journal,
-        private ApprovalStore $approvals,
+        private ApprovalStore&ApprovalCounter $approvals,
         private ChangesetStore $changesets,
         private AgentAccount $account = new AgentAccount,
         private bool $redacted = false,
+        private ?BudgetReader $budgets = null,
+        private (KillSwitch&StopState)|null $killSwitch = null,
     ) {
         $this->route = new RestRoute($account);
     }
@@ -56,7 +65,8 @@ final readonly class RestApi
      * Call once when your code boots.
      *
      * Give `$redacted` what the retention says: what a run was given is then never sent,
-     * even before the purge erased it.
+     * even before the purge erased it. With `$budgets` and `$killSwitch`, agents say
+     * what they spent and whether they are stopped, and `/status` answers.
      */
     public function register(): void
     {
@@ -65,6 +75,10 @@ final readonly class RestApi
 
     private function routes(): void
     {
+        if ($this->budgets instanceof BudgetReader && $this->killSwitch !== null) {
+            $this->read('/status', Capability::View, $this->status(...), ['since' => ['type' => 'string', 'format' => 'date-time', 'required' => true]]);
+        }
+
         $this->read('/agents', Capability::View, $this->agents(...));
         $this->read('/agents/(?P<id>'.RestRoute::AGENT.')', Capability::View, $this->agent(...));
         $this->read('/runs', Capability::View, $this->runs(...), $this->paging() + [
@@ -100,6 +114,62 @@ final readonly class RestApi
             'page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100_000, 'default' => 1],
             'per_page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => self::PAGE_LIMIT, 'default' => 20],
         ];
+    }
+
+    /**
+     * The site at a glance: counts and amounts only, nothing a run holds.
+     *
+     * @param  WP_REST_Request<array<string, mixed>>  $request
+     */
+    private function status(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        if (! $this->budgets instanceof BudgetReader || $this->killSwitch === null) {
+            return RestRoute::notFound('The status is not available.');
+        }
+
+        $since = new DateTimeImmutable((string) $request['since'], new DateTimeZone('UTC'));
+        $runs = [];
+
+        foreach (RunStatus::cases() as $status) {
+            $runs[$status->value] = $this->runs->total(new RunFilter(status: $status, from: $since));
+        }
+
+        return new WP_REST_Response([
+            'stopped' => $this->killSwitch->stopsAll(),
+            'runs' => $runs,
+            'pending_approvals' => $this->approvals->pendingCount(),
+            'month' => $this->describeSpending($this->budgets->site(), $this->budgets->siteCap()),
+        ]);
+    }
+
+    /**
+     * @return array<string, int|null>
+     */
+    private function describeSpending(Spending $spending, ?Money $cap): array
+    {
+        return ['spent_micros' => $spending->spent->micros, 'reserved_micros' => $spending->reserved->micros, 'cap_micros' => $cap?->micros];
+    }
+
+    /**
+     * How an agent stands now.
+     *
+     * @return array<string, mixed>
+     */
+    private function standing(AgentDefinition $agent): array
+    {
+        $last = $this->runs->matching(new RunFilter($agent->id), 1, 0)[0] ?? null;
+        $standing = [
+            // Every agent is declared in code until admin-authored ones exist.
+            'origin' => 'code',
+            'last_run' => $last instanceof Run ? ['id' => $last->id, 'status' => $last->status->value, 'queued_at' => $last->queuedAt->format(DATE_ATOM)] : null,
+        ];
+
+        if ($this->budgets instanceof BudgetReader && $this->killSwitch !== null) {
+            $standing['stopped'] = $this->killSwitch->stops($agent->id);
+            $standing['month'] = $this->describeSpending($this->budgets->agent($agent->id), $agent->budget->perMonth);
+        }
+
+        return $standing;
     }
 
     private function agents(): WP_REST_Response
@@ -140,7 +210,7 @@ final readonly class RestApi
             'abilities' => $agent->abilities,
             'dry_run' => $agent->policy->dryRun,
             'triggers' => array_map(static fn (Trigger $trigger): array => ['type' => $trigger->type->value, 'name' => $trigger->name], $agent->triggers),
-        ];
+        ] + $this->standing($agent);
     }
 
     /**
