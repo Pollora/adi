@@ -354,6 +354,11 @@ final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetAp
             return ToolResult::failure($call, 'This ability is not available on this site.');
         }
 
+        // Asked again at each call: a developer may stop offering an ability at any time.
+        if ($this->agents->isAuthored($run->agentId) && ! WpAbilityCatalog::isOffered($ability)) {
+            return ToolResult::failure($call, 'This agent may not use this ability.');
+        }
+
         try {
             return $this->asAgent($ability, $call, $run, static fn (mixed $input): ToolResult => $work($ability, $input))
                 ?? ToolResult::failure($call, 'The person who asked for this run is not allowed to do this.');
