@@ -92,7 +92,7 @@ final readonly class ApplyChangeset
 
         foreach ($calls as [$call, $changes]) {
             // Read again each time, so that a stop ends the calls that are left.
-            if ($this->killSwitch->stops($run->agentId)) {
+            if ($this->killSwitch->stops($run->agentId) || ! $this->agents->isEnabled($run->agentId)) {
                 return new Application($applied, count($calls), 'The agent was stopped.');
             }
 
@@ -135,7 +135,7 @@ final readonly class ApplyChangeset
             throw ApprovalException::ownRequest($userId);
         }
 
-        if ($this->killSwitch->stops($run->agentId)) {
+        if ($this->killSwitch->stops($run->agentId) || ! $this->agents->isEnabled($run->agentId)) {
             throw AgentStoppedException::named($run->agentId);
         }
 

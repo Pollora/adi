@@ -88,6 +88,11 @@ final readonly class RunCommand
 
     private function acceptsCommands(string $agent): bool
     {
+        // An agent switched off has no trigger left: StartRun says why, better than "no command".
+        if (! $this->agents->isEnabled($agent)) {
+            return true;
+        }
+
         foreach ($this->agents->triggersOf($agent) as $trigger) {
             if ($trigger->type === TriggerType::Command) {
                 return true;

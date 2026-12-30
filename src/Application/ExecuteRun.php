@@ -114,7 +114,7 @@ final readonly class ExecuteRun
         }
 
         // Queued before the stop, or in the instant it was asked: it ends without starting.
-        if ($this->killSwitch->stops($queued->agentId)) {
+        if ($this->killSwitch->stops($queued->agentId) || $this->switchedOff($queued->agentId)) {
             $reason = RunEnded::stopped()->getMessage();
             $cancelled = $this->runs->update($queued->become(RunStatus::Cancelled, ($this->now)(), $reason));
 
@@ -638,11 +638,23 @@ final readonly class ExecuteRun
     {
         $run = $this->running($runId);
 
-        if ($this->killSwitch->stops($run->agentId)) {
+        if ($this->killSwitch->stops($run->agentId) || $this->switchedOff($run->agentId)) {
             throw RunEnded::stopped();
         }
 
         return $run;
+    }
+
+    /**
+     * Settings that cannot be read switch an agent off: it may not work unchecked.
+     */
+    private function switchedOff(string $agentId): bool
+    {
+        try {
+            return ! $this->agents->isEnabled($agentId);
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /**

@@ -309,6 +309,7 @@ $fourEyes = false; // give the same answer to both use cases below
     undo: fn () => new UndoRun($runs, $journal, $changesets, new WpChangeReversal, new AgentAccount),
     cancel: fn () => new CancelRun($runs, $journal, new AgentAccount),
     estimate: fn () => new EstimateTask($agents, $router, $prices, $gateway, $runs),
+    settings: fn () => new ChangeSettings($agents, $settings),
 ))->register();
 ```
 
@@ -321,9 +322,19 @@ $fourEyes = false; // give the same answer to both use cases below
 | `GET /runs/{id}/changes`, `GET /approvals` | `adi_approve` |
 | `POST /tasks` (`agent`, `inputs`, `dry_run`, `key`) | `adi_run_tasks` |
 | `GET /tasks/agents`, `POST /tasks/estimate` (`agent`, `inputs`) | `adi_run_tasks` |
+| `POST /agents/{id}/settings` (`enabled`, `schedule`, `budget`, `approval`; `null` gives a field back to the code) | `adi_manage_agents`, plus `adi_manage_budgets` for `budget` |
 | `GET /runs?awaiting_apply=1`, dry runs whose changes wait | `adi_approve` |
 | `POST /approvals/{id}/approve`, `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
 | `POST /runs/{id}/apply`, `POST /runs/{id}/undo`, `POST /runs/{id}/cancel` | `adi_approve` |
+
+What the admin changes is kept by a `SettingsStore` and applied by the registry, so give it one before agents are read:
+
+```php
+$settings = new WpdbSettingsStore($wpdb);
+Adi::agents()->useSettings($settings);
+```
+
+A site that stops wiring the store goes back to what the code says, an agent switched off included.
 
 The users of agents are refused everywhere, whatever their role. Without `adi_approve`, a run shows no inputs and no reason, and its events no arguments, results or reasons.
 

@@ -12,6 +12,7 @@ use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\AgentNotFoundException;
 use Pollora\Adi\Domain\Exception\DuplicateAgentException;
 use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
+use Pollora\Adi\Domain\Port\SettingsStore;
 use ReflectionAttribute;
 use ReflectionClass;
 
@@ -36,12 +37,23 @@ final class AgentRegistry
     /** @var Closure(class-string<BaseAgent>): BaseAgent */
     private readonly Closure $make;
 
+    private ?SettingsStore $settings = null;
+
     /**
      * @param  (Closure(class-string<BaseAgent>): BaseAgent)|null  $make  Creates an agent from its class, for instance through a container.
      */
     public function __construct(?Closure $make = null)
     {
         $this->make = $make ?? self::create(...);
+    }
+
+    /**
+     * Apply what the admin changed to the agents that allow it. Call it before agents
+     * are read, or what is read until then is as declared.
+     */
+    public function useSettings(?SettingsStore $settings): void
+    {
+        $this->settings = $settings;
     }
 
     /**
@@ -87,19 +99,53 @@ final class AgentRegistry
     }
 
     /**
-     * The definition of an agent, as it stands now.
+     * The definition of an agent, as it stands now, with what the admin changed.
      *
      * Whether its abilities exist is not checked here: see AgentCatalog.
      *
      * @throws AgentNotFoundException
      * @throws DuplicateAgentException
-     * @throws InvalidAgentDefinitionException When the agent could not run safely as declared.
+     * @throws InvalidAgentDefinitionException When the agent could not run safely as it stands.
      */
     public function get(string $id): AgentDefinition
     {
-        $agent = $this->index()[$id] ?? throw AgentNotFoundException::withId($id);
+        $agent = $this->declared($id);
 
-        return ($agent instanceof AgentBuilder ? $agent : $this->read($agent))->build();
+        if (! $this->settings instanceof SettingsStore || $agent->adminEditable === []) {
+            return $agent;
+        }
+
+        return $this->settings->of($id)->apply($agent);
+    }
+
+    /**
+     * The definition as the code gives it, without what the admin changed.
+     *
+     * @throws AgentNotFoundException
+     * @throws DuplicateAgentException
+     * @throws InvalidAgentDefinitionException When the agent could not run safely as declared.
+     */
+    public function declared(string $id): AgentDefinition
+    {
+        return $this->builder($id)->build();
+    }
+
+    /**
+     * Whether the agent may work: false once the admin switched it off. Cheaper than
+     * get(), and true of an agent that does not exist, which others say.
+     *
+     * @throws DuplicateAgentException
+     * @throws InvalidAgentDefinitionException When the settings of the agent cannot be read.
+     */
+    public function isEnabled(string $id): bool
+    {
+        if (! $this->settings instanceof SettingsStore || ! $this->has($id)) {
+            return true;
+        }
+
+        $editable = $this->builder($id)->declaredAdminEditable();
+
+        return $editable === [] || ! $this->settings->of($id)->switchesOff($editable);
     }
 
     /**
@@ -113,9 +159,22 @@ final class AgentRegistry
      */
     public function triggersOf(string $id): array
     {
+        $builder = $this->builder($id);
+        $triggers = $builder->declaredTriggers();
+        $editable = $builder->declaredAdminEditable();
+
+        if (! $this->settings instanceof SettingsStore || $editable === []) {
+            return $triggers;
+        }
+
+        return $this->settings->of($id)->triggers($triggers, $editable);
+    }
+
+    private function builder(string $id): AgentBuilder
+    {
         $agent = $this->index()[$id] ?? throw AgentNotFoundException::withId($id);
 
-        return ($agent instanceof AgentBuilder ? $agent : $this->read($agent))->declaredTriggers();
+        return $agent instanceof AgentBuilder ? $agent : $this->read($agent);
     }
 
     /**

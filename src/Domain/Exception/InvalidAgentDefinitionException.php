@@ -107,4 +107,28 @@ final class InvalidAgentDefinitionException extends InvalidArgumentException
     {
         return new self(sprintf('"%s" cannot be negative, %d given.', $name, $value));
     }
+
+    /**
+     * Settings the admin saved, that can no longer be read or kept.
+     */
+    public static function unreadableSettings(string $id): self
+    {
+        return new self(sprintf('The settings of agent "%s" cannot be read or saved.', $id));
+    }
+
+    /**
+     * A change to a setting that the code keeps to itself.
+     */
+    public static function lockedSetting(string $id, string $field): self
+    {
+        return new self(sprintf('Agent "%s" does not let its "%s" be changed here.', $id, $field));
+    }
+
+    /**
+     * A value that is not of the kind its setting takes.
+     */
+    public static function unfitSetting(string $field): self
+    {
+        return new self(sprintf('This is not a value of the "%s" setting.', $field));
+    }
 }
