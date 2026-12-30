@@ -140,6 +140,12 @@ it('spends nothing when the saved settings cannot be read, until they are replac
     expect($data['unreadable'])->toBeTrue()
         ->and($data['site']['cap_micros'])->toBe(0);
 
+    // A change that says nothing of the cap must not remove it.
+    foreach ([['alert_percent' => 50], ['prices' => [['model' => 'p/model', 'input_micros' => 1, 'output_micros' => 1]]]] as $body) {
+        expect(($this->call)('POST', $body)->get_status())->toBe(400)
+            ->and(($this->call)('GET')->get_data()['site']['cap_micros'])->toBe(0);
+    }
+
     $data = ($this->call)('POST', ['site_monthly_micros' => null])->get_data();
 
     expect($data['unreadable'])->toBeFalse()
