@@ -216,7 +216,7 @@ final readonly class RestApi
         } catch (Throwable $error) {
             error_log(sprintf('adi: agent "%s" cannot be read (%s)', $id, $error::class));
 
-            return ['id' => $id, 'valid' => false] + $this->repairable($id);
+            return ['id' => $id, 'valid' => false, 'origin' => $this->agents->isAuthored($id) ? 'admin' : 'code'] + $this->repairable($id);
         }
 
         $declared = $this->agents->declared($id);
