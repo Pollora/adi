@@ -83,6 +83,14 @@ final class AgentAccount implements Reviewers
     }
 
     /**
+     * Whether an agent with this id was ever given a user.
+     */
+    public function had(string $agent): bool
+    {
+        return get_option(self::USER_OPTION_PREFIX.$agent) !== false;
+    }
+
+    /**
      * The user of this agent already there, if any. An id that lost its marker is not trusted.
      */
     private function existing(string $agent): ?int

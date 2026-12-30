@@ -7,11 +7,14 @@ namespace Pollora\Adi;
 use Closure;
 use Pollora\Adi\Attributes\Agent;
 use Pollora\Adi\Attributes\AgentAttribute;
+use Pollora\Adi\Domain\Agent\AdminField;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
+use Pollora\Adi\Domain\Agent\AuthoredAgent;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Exception\AgentNotFoundException;
 use Pollora\Adi\Domain\Exception\DuplicateAgentException;
 use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
+use Pollora\Adi\Domain\Port\AuthoredAgentStore;
 use Pollora\Adi\Domain\Port\SettingsStore;
 use ReflectionAttribute;
 use ReflectionClass;
@@ -39,6 +42,11 @@ final class AgentRegistry
 
     private ?SettingsStore $settings = null;
 
+    private ?AuthoredAgentStore $authored = null;
+
+    /** @var array<string, AuthoredAgent|null>|null */
+    private ?array $stored = null;
+
     /**
      * @param  (Closure(class-string<BaseAgent>): BaseAgent)|null  $make  Creates an agent from its class, for instance through a container.
      */
@@ -54,6 +62,40 @@ final class AgentRegistry
     public function useSettings(?SettingsStore $settings): void
     {
         $this->settings = $settings;
+    }
+
+    /**
+     * Add the agents created in the admin. The code wins: one whose id it declares is
+     * left aside. A store that cannot be read gives none, and code agents still work.
+     */
+    public function useAuthored(?AuthoredAgentStore $store): void
+    {
+        $this->authored = $store;
+        $this->stored = null;
+    }
+
+    /**
+     * Read the agents of the admin again, after one was added, changed or removed.
+     */
+    public function forgetAuthored(): void
+    {
+        $this->stored = null;
+    }
+
+    /**
+     * Whether this agent is one of the admin.
+     */
+    public function isAuthored(string $id): bool
+    {
+        return ! isset($this->index()[$id]) && array_key_exists($id, $this->stored());
+    }
+
+    /**
+     * @return list<string> Agents of the admin that the code now declares, and so are not used.
+     */
+    public function shadowed(): array
+    {
+        return array_keys(array_intersect_key($this->stored(), $this->index()));
     }
 
     /**
@@ -77,14 +119,15 @@ final class AgentRegistry
     }
 
     /**
-     * @return list<string> The ids, in the order the agents were declared, fluent ones first.
+     * @return list<string> The ids, in the order the agents were declared, fluent ones first,
+     *                      those of the admin last.
      *
      * @throws DuplicateAgentException
      * @throws InvalidAgentDefinitionException When a class is not an agent.
      */
     public function ids(): array
     {
-        return array_keys($this->index());
+        return array_keys($this->index() + $this->stored());
     }
 
     /**
@@ -95,7 +138,7 @@ final class AgentRegistry
      */
     public function has(string $id): bool
     {
-        return isset($this->index()[$id]);
+        return isset($this->index()[$id]) || array_key_exists($id, $this->stored());
     }
 
     /**
@@ -159,7 +202,7 @@ final class AgentRegistry
      */
     public function triggersOf(string $id): array
     {
-        $builder = $this->builder($id);
+        $builder = $this->builder($id, fresh: false);
         $triggers = $builder->declaredTriggers();
         $editable = $builder->declaredAdminEditable();
 
@@ -170,11 +213,63 @@ final class AgentRegistry
         return $this->settings->of($id)->triggers($triggers, $editable);
     }
 
-    private function builder(string $id): AgentBuilder
+    /**
+     * @param  bool  $fresh  Read an agent of the admin again, rather than as listed.
+     */
+    private function builder(string $id, bool $fresh = true): AgentBuilder
     {
-        $agent = $this->index()[$id] ?? throw AgentNotFoundException::withId($id);
+        $agent = $this->index()[$id] ?? null;
 
-        return $agent instanceof AgentBuilder ? $agent : $this->read($agent);
+        if ($agent !== null) {
+            return $agent instanceof AgentBuilder ? $agent : $this->read($agent);
+        }
+
+        $stored = $this->stored();
+
+        if (! array_key_exists($id, $stored) || ! $this->authored instanceof AuthoredAgentStore) {
+            throw AgentNotFoundException::withId($id);
+        }
+
+        $authored = $fresh || ! $stored[$id] instanceof AuthoredAgent ? $this->authored->find($id) : $stored[$id];
+
+        return $this->write($authored ?? throw AgentNotFoundException::withId($id));
+    }
+
+    /**
+     * @return array<string, AuthoredAgent|null>
+     */
+    private function stored(): array
+    {
+        if ($this->stored !== null || ! $this->authored instanceof AuthoredAgentStore) {
+            return $this->stored ?? [];
+        }
+
+        try {
+            return $this->stored = $this->authored->all();
+        } catch (InvalidAgentDefinitionException $error) {
+            error_log('adi: the agents of the admin cannot be listed: '.$error->getMessage());
+
+            return $this->stored = [];
+        }
+    }
+
+    /**
+     * An agent of the admin as a builder. Every write it makes waits for a person, and
+     * the admin may switch it off.
+     */
+    private function write(AuthoredAgent $agent): AgentBuilder
+    {
+        $builder = (new AgentBuilder($agent->id))
+            ->label($agent->label)
+            ->instructions($agent->instructions)
+            ->uses(...$agent->abilities)
+            ->profile($agent->tier, $agent->sensitivity)
+            ->budget($agent->perRun, $agent->perMonth)
+            ->requiresApproval()
+            ->adminEditable(AdminField::Enabled)
+            ->on(Trigger::manual());
+
+        return $agent->schedule === '' ? $builder : $builder->on(Trigger::schedule($agent->schedule));
     }
 
     /**

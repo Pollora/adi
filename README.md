@@ -370,6 +370,16 @@ Approving, refusing, applying, undoing and cancelling are for a person signed in
 
 `EffectiveSettings` gives the models of each tier, the providers each kind of data may reach and the retention: a tier, a sensitivity or a retention set in code comes first; for the rest, what was saved applies. Route with `SettingsModelRouter`. Saved settings that cannot be read use no model and keep no content, and `retentionToPurge()` returns null: purge nothing then. `RestSiteSettings` gives `GET` and `POST adi/v1/settings` to those with `adi_manage_agents`.
 
+## Agents created in the admin
+
+A developer offers abilities to them in their meta, with the rights the user of an agent needs:
+
+```php
+'meta' => ['available_to_admin' => true, 'agent_capabilities' => ['edit_posts'], 'annotations' => [...]],
+```
+
+Install `AgentSchema`, give the registry `WpdbAuthoredAgentStore` with `useAuthored()`, and register `RestAuthoring` (`adi/v1/authoring`, `adi_manage_agents`). Every write of such an agent waits for a person. It never holds a right the person saving it lacks. The code wins: an agent it declares under the same id replaces the one of the admin. `ExportAgent::php()` writes one as code. `ADI_ADMIN_AUTHORING` locks creating and changing them; without it they are locked on a production site (`wp_get_environment_type()`).
+
 ## Testing agents
 
 `Adi::fake()` runs your agents with the real runtime, on responses written in advance: no model is called, no ability runs, nothing is stored. It works without WordPress. The assertions need PHPUnit, which Pest brings.

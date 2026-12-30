@@ -176,8 +176,7 @@ final readonly class RestApi
     {
         $last = $this->runs->matching(new RunFilter($agent->id), 1, 0)[0] ?? null;
         $standing = [
-            // Every agent is declared in code until admin-authored ones exist.
-            'origin' => 'code',
+            'origin' => $this->agents->isAuthored($agent->id) ? 'admin' : 'code',
             'last_run' => $last instanceof Run ? ['id' => $last->id, 'status' => $last->status->value, 'queued_at' => $last->queuedAt->format(DATE_ATOM)] : null,
         ];
 

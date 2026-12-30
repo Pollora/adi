@@ -23,6 +23,16 @@ final class InvalidAgentDefinitionException extends InvalidArgumentException
     /**
      * An agent without instructions would run on the model's own idea of the task.
      */
+    public static function incompleteAuthored(string $id): self
+    {
+        return new self(sprintf('Agent "%s" needs a name, a job and at least one ability.', $id));
+    }
+
+    public static function unreadableAgent(string $id): self
+    {
+        return new self(sprintf('What was kept of agent "%s" cannot be read or written.', $id));
+    }
+
     public static function missingInstructions(string $id): self
     {
         return new self(sprintf('Agent "%s" has no instructions.', $id));
