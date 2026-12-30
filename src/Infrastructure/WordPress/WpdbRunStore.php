@@ -10,6 +10,7 @@ use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Agent\TriggerType;
 use Pollora\Adi\Domain\Exception\RunStoreException;
 use Pollora\Adi\Domain\Money;
+use Pollora\Adi\Domain\Port\RunReader;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
@@ -22,7 +23,7 @@ use wpdb;
  * The database decides between two processes: the idempotency key is unique,
  * and a run is only changed by a writer who read its latest version.
  */
-final class WpdbRunStore implements RunStore
+final class WpdbRunStore implements RunReader, RunStore
 {
     /** Characters of a reason kept: under the 65535 bytes of its column, whatever they are. */
     private const int REASON_LENGTH = 2000;
@@ -103,6 +104,44 @@ final class WpdbRunStore implements RunStore
         }
 
         return is_array($row) ? $this->run($row) : null;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function page(?string $agentId, ?RunStatus $status, int $limit, int $offset): array
+    {
+        [$where, $values] = $this->filter($agentId, $status);
+        $rows = $this->database->get_results((string) $this->database->prepare(
+            'SELECT * FROM %i'.$where.' ORDER BY queued_at DESC, id DESC LIMIT %d OFFSET %d',
+            $this->schema->runs(),
+            ...[...$values, $limit, $offset],
+        ), ARRAY_A);
+
+        if ($this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return array_values(array_map($this->run(...), (array) $rows));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws RunStoreException
+     */
+    public function count(?string $agentId, ?RunStatus $status): int
+    {
+        [$where, $values] = $this->filter($agentId, $status);
+        $count = $this->database->get_var((string) $this->database->prepare('SELECT COUNT(*) FROM %i'.$where, $this->schema->runs(), ...$values));
+
+        if ($this->database->last_error !== '') {
+            throw RunStoreException::readFailed($this->database->last_error);
+        }
+
+        return (int) $count;
     }
 
     /**
@@ -211,6 +250,26 @@ final class WpdbRunStore implements RunStore
         }
 
         return array_values(array_map(strval(...), $ids));
+    }
+
+    /**
+     * @return array{literal-string, list<string>} The clause, made of fixed words, and what fills it.
+     */
+    private function filter(?string $agentId, ?RunStatus $status): array
+    {
+        $clauses = [];
+        $values = [];
+        if ($agentId !== null) {
+            $clauses[] = 'agent_id = %s';
+            $values[] = $agentId;
+        }
+
+        if ($status instanceof RunStatus) {
+            $clauses[] = 'status = %s';
+            $values[] = $status->value;
+        }
+
+        return [$clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses), $values];
     }
 
     /**
