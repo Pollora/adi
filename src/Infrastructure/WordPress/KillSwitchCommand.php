@@ -6,6 +6,8 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 
 use Closure;
 use Pollora\Adi\Application\StopAgents;
+use Pollora\Adi\Domain\Exception\AgentNotFoundException;
+use Pollora\Adi\Domain\Port\KillSwitch;
 use Throwable;
 
 /**
@@ -18,8 +20,9 @@ final readonly class KillSwitchCommand
 
     /**
      * @param  Closure(): StopAgents  $stop
+     * @param  Closure(): KillSwitch  $switch
      */
-    public function __construct(private Closure $stop) {}
+    public function __construct(private Closure $stop, private Closure $switch) {}
 
     /**
      * Call once when your code boots. Does nothing outside WP-CLI.
@@ -42,10 +45,21 @@ final readonly class KillSwitchCommand
      */
     public function stop(array $arguments): void
     {
+        $agent = $arguments[0] ?? null;
+
         try {
-            $cancelled = ($this->stop)()->stop($arguments[0] ?? null);
+            $cancelled = ($this->stop)()->stop($agent);
             $this->cli('success', sprintf('Stopped. Waiting runs cancelled: %d.', $cancelled));
+        } catch (AgentNotFoundException $error) {
+            $this->cli('error', $error->getMessage());
         } catch (Throwable $error) {
+            // The switch is turned on first: if it holds, say so rather than that nothing happened.
+            if ($this->holds($agent)) {
+                $this->cli('warning', 'Stopped, but some waiting runs could not be cancelled: '.$error->getMessage());
+
+                return;
+            }
+
             $this->cli('error', $error->getMessage());
         }
     }
@@ -67,6 +81,15 @@ final readonly class KillSwitchCommand
             $this->cli('success', 'Resumed.');
         } catch (Throwable $error) {
             $this->cli('error', $error->getMessage());
+        }
+    }
+
+    private function holds(?string $agent): bool
+    {
+        try {
+            return ($this->switch)()->stops($agent ?? '');
+        } catch (Throwable) {
+            return false;
         }
     }
 
