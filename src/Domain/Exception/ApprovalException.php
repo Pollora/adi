@@ -11,6 +11,11 @@ use RuntimeException;
  */
 final class ApprovalException extends RuntimeException
 {
+    private function __construct(string $message, public readonly bool $forbidden = false)
+    {
+        parent::__construct($message);
+    }
+
     public static function unknown(string $id): self
     {
         return new self(sprintf('There is no approval request "%s".', $id));
@@ -18,17 +23,17 @@ final class ApprovalException extends RuntimeException
 
     public static function notAPerson(int $userId): self
     {
-        return new self(sprintf('User %d cannot decide: a decision is taken by a person.', $userId));
+        return new self(sprintf('User %d cannot decide: a decision is taken by a person.', $userId), true);
     }
 
     public static function notAllowed(int $userId): self
     {
-        return new self(sprintf('User %d has no right to decide what an agent asks.', $userId));
+        return new self(sprintf('User %d has no right to decide what an agent asks.', $userId), true);
     }
 
     public static function ownRequest(int $userId): self
     {
-        return new self(sprintf('User %d asked for this run: another person has to approve it.', $userId));
+        return new self(sprintf('User %d asked for this run: another person has to approve it.', $userId), true);
     }
 
     public static function runNotWaiting(string $runId): self
