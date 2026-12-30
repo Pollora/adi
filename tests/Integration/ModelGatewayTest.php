@@ -9,6 +9,7 @@ use Pollora\Adi\Domain\Model\ModelRequest;
 use Pollora\Adi\Domain\Tool\ToolDefinition;
 use Pollora\Adi\Domain\Tool\ToolResult;
 use Pollora\Adi\Infrastructure\WordPress\AiClientModelGateway;
+use WordPress\AiClient\Providers\ProviderRegistry;
 
 require_once __DIR__.'/FakeProvider.php';
 
@@ -121,4 +122,9 @@ it('asks the provider for the shape of the answer through the client of core', f
 
     expect($answer->text)->toBe('{"title":"T","tone":null}')
         ->and($format['json_schema']['schema'] ?? $format['json_schema'])->toEqual($schema);
+});
+
+it('says whether a provider of the site can be called', function (): void {
+    expect((new AiClientModelGateway)->hasConfiguredProvider())->toBeTrue()
+        ->and((new AiClientModelGateway(new ProviderRegistry))->hasConfiguredProvider())->toBeFalse();
 });

@@ -62,6 +62,27 @@ final class AiClientModelGateway implements ModelGateway
     public function __construct(private readonly ?ProviderRegistry $registry = null) {}
 
     /**
+     * Whether any provider of the site is set up to be called. Asking may call the
+     * provider: keep the answer a while rather than asking on each page.
+     */
+    public function hasConfiguredProvider(): bool
+    {
+        try {
+            $registry = $this->registry ?? AiClient::defaultRegistry();
+
+            foreach ($registry->getRegisteredProviderIds() as $provider) {
+                if ($registry->isProviderConfigured($provider)) {
+                    return true;
+                }
+            }
+        } catch (Throwable $error) {
+            error_log(sprintf('adi: the AI providers cannot be asked (%s)', $error::class));
+        }
+
+        return false;
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function send(ModelRequest $request): ModelResponse
