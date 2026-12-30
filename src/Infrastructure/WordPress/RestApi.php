@@ -12,13 +12,17 @@ use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Approval\FourEyes;
 use Pollora\Adi\Domain\Budget\Spending;
+use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\ApprovalCounter;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\BudgetReader;
+use Pollora\Adi\Domain\Port\ChangePreview;
 use Pollora\Adi\Domain\Port\ChangesetStore;
+use Pollora\Adi\Domain\Port\ConversationStore;
 use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunSearch;
@@ -28,6 +32,7 @@ use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunFilter;
 use Pollora\Adi\Domain\Run\RunStatus;
+use Pollora\Adi\Domain\Tool\ToolCall;
 use Throwable;
 use WP_Error;
 use WP_REST_Request;
@@ -57,6 +62,9 @@ final readonly class RestApi
         private bool $redacted = false,
         private ?BudgetReader $budgets = null,
         private (KillSwitch&StopState)|null $killSwitch = null,
+        private bool $fourEyes = false,
+        private ?ConversationStore $conversations = null,
+        private ?ChangePreview $preview = null,
     ) {
         $this->route = new RestRoute($account);
     }
@@ -66,7 +74,9 @@ final readonly class RestApi
      *
      * Give `$redacted` what the retention says: what a run was given is then never sent,
      * even before the purge erased it. With `$budgets` and `$killSwitch`, agents say
-     * what they spent and whether they are stopped, and `/status` answers.
+     * what they spent and whether they are stopped, and `/status` answers. Give
+     * `$fourEyes` the answer given to the use cases. With `$conversations` and
+     * `$preview`, a waiting request says why it was made and what it would change.
      */
     public function register(): void
     {
@@ -80,6 +90,7 @@ final readonly class RestApi
         }
 
         $this->read('/agents', Capability::View, $this->agents(...));
+        $this->read('/tasks/agents', Capability::RunTasks, $this->assignable(...));
         $this->read('/agents/(?P<id>'.RestRoute::AGENT.')', Capability::View, $this->agent(...));
         $this->read('/runs', Capability::View, $this->runs(...), $this->paging() + [
             'agent' => ['type' => 'string', 'maxLength' => 191],
@@ -89,6 +100,7 @@ final readonly class RestApi
             // What a run changed is content: searching by it takes adi_approve.
             'object_type' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 64],
             'object_id' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 191],
+            'awaiting_apply' => ['type' => 'boolean', 'default' => false],
         ]);
         $this->read('/runs/'.RestRoute::UUID, Capability::View, $this->run(...));
         $this->read('/runs/'.RestRoute::UUID.'/changes', Capability::Approve, $this->changes(...));
@@ -231,13 +243,21 @@ final readonly class RestApi
             return new WP_Error('adi_forbidden', 'You are not allowed to search runs by what they changed.', ['status' => 403]);
         }
 
+        $awaitingApply = (bool) $request['awaiting_apply'];
+
+        if ($awaitingApply && ! $approver) {
+            return new WP_Error('adi_forbidden', 'You are not allowed to see what waits to be applied.', ['status' => 403]);
+        }
+
         $status = $text('status') === null ? null : RunStatus::from((string) $text('status'));
-        $filter = new RunFilter($text('agent'), $status, $moment('from'), $moment('to'), $type, $text('object_id'));
+        $filter = new RunFilter($text('agent'), $status, $moment('from'), $moment('to'), $type, $text('object_id'), $awaitingApply);
         $perPage = (int) $request['per_page'];
         $total = $this->runs->total($filter);
         $response = new WP_REST_Response(array_map(
             // A reason is content, like the inputs: it may quote what the run was given.
-            fn (Run $run): array => $this->describeRun($run) + ($approver ? ['reason' => $run->reason] : []),
+            fn (Run $run): array => $this->describeRun($run)
+                + ($approver ? ['reason' => $run->reason] : [])
+                + ($awaitingApply ? ['may_approve' => ! FourEyes::forbids($this->fourEyes, $run, get_current_user_id())] : []),
             $this->runs->matching($filter, $perPage, ((int) $request['page'] - 1) * $perPage),
         ));
         $response->header('X-WP-Total', (string) $total);
@@ -317,13 +337,82 @@ final readonly class RestApi
      */
     private function approvals(WP_REST_Request $request): WP_REST_Response
     {
-        return new WP_REST_Response(array_map(fn (Approval $approval): array => [
+        return new WP_REST_Response(array_map($this->describeApproval(...), $this->approvals->pending((int) $request['per_page'])));
+    }
+
+    /**
+     * What somebody is asked to decide.
+     *
+     * @return array<string, mixed>
+     */
+    private function describeApproval(Approval $approval): array
+    {
+        $run = $this->runs->find($approval->runId);
+        $user = $run?->initiatedBy === null ? false : get_userdata($run->initiatedBy);
+
+        return [
             'id' => $approval->id,
             'run' => $approval->runId,
-            'agent' => $this->runs->find($approval->runId)?->agentId,
+            'agent' => $run?->agentId,
             'ability' => $approval->ability,
             'arguments' => (object) $approval->arguments,
             'requested_at' => $approval->requestedAt->format(DATE_ATOM),
-        ], $this->approvals->pending((int) $request['per_page'])));
+            'initiated_by' => $run?->initiatedBy,
+            'initiator' => $user === false ? null : $user->display_name,
+            // Refusing stays open to whoever may decide.
+            'may_approve' => $run instanceof Run && ! FourEyes::forbids($this->fourEyes, $run, get_current_user_id()),
+            'justification' => $this->justification($approval),
+            'changes' => $run instanceof Run ? $this->foreseen($approval, $run) : null,
+        ];
+    }
+
+    /**
+     * What the model wrote along with the call. A site that redacts does not show it.
+     */
+    private function justification(Approval $approval): ?string
+    {
+        if ($this->redacted || ! $this->conversations instanceof ConversationStore) {
+            return null;
+        }
+
+        $text = ($this->conversations->of($approval->runId)[$approval->position] ?? null)?->text;
+
+        return $text === '' ? null : $text;
+    }
+
+    /**
+     * @return list<array<string, mixed>>|null
+     */
+    private function foreseen(Approval $approval, Run $run): ?array
+    {
+        $call = new ToolCall($approval->id, $approval->ability, $approval->arguments, position: $approval->position, index: $approval->index);
+        $changes = $this->preview?->preview($call, $run);
+
+        return $changes === null ? null : array_map(static fn (Change $change): array => [
+            'type' => $change->type,
+            'object_id' => $change->objectId,
+            'before' => $change->before,
+            'after' => $change->after,
+        ], $changes);
+    }
+
+    /**
+     * The agents a task can be given to, for who gives tasks without reading the rest.
+     */
+    private function assignable(): WP_REST_Response
+    {
+        $agents = [];
+
+        foreach ($this->agents->ids() as $id) {
+            try {
+                $agent = $this->agents->get($id);
+            } catch (Throwable) {
+                continue;
+            }
+
+            $agents[] = ['id' => $agent->id, 'label' => $agent->label, 'dry_run' => $agent->policy->dryRun];
+        }
+
+        return new WP_REST_Response($agents);
     }
 }

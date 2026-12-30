@@ -7,25 +7,32 @@ use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ApplyChangeset;
 use Pollora\Adi\Application\CancelRun;
 use Pollora\Adi\Application\DecideApproval;
+use Pollora\Adi\Application\EstimateTask;
 use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
 use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Model\Message;
 use Pollora\Adi\Domain\Port\Dispatcher;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
+use Pollora\Adi\Domain\Run\RunFilter;
 use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Domain\Tool\ToolCall;
+use Pollora\Adi\Infrastructure\Pricing\ConfiguredPricingSource;
+use Pollora\Adi\Infrastructure\Routing\ConfiguredModelRouter;
 use Pollora\Adi\Infrastructure\WordPress\AbilityToolGateway;
 use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
 use Pollora\Adi\Infrastructure\WordPress\Capabilities;
 use Pollora\Adi\Infrastructure\WordPress\RestActions;
+use Pollora\Adi\Infrastructure\WordPress\RestApi;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpChangeReversal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbChangesetStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
@@ -65,6 +72,7 @@ beforeEach(function (): void {
     $agents->add((new AgentBuilder('broken-'.$suffix))->instructions('')->uses($ability));
     $this->broken = 'broken-'.$suffix;
     $this->changesets = $changesets;
+    [$this->agents, $this->journal, $this->gateway, $this->ability] = [$agents, $journal, $gateway, $ability];
     $this->runs = $runs;
     $this->approvals = $approvals;
     $this->wire = function (bool $fourEyes = false, bool $passwords = false) use ($agents, $runs, $journal, $approvals, $changesets, $killSwitch, $gateway, $dispatcher, $account): void {
@@ -83,6 +91,7 @@ beforeEach(function (): void {
             $account,
             $passwords,
             static fn (): CancelRun => new CancelRun($runs, $journal, $account),
+            static fn (): EstimateTask => new EstimateTask($agents, new ConfiguredModelRouter(['standard' => ['fake/model']]), new ConfiguredPricingSource(['fake/model' => ['input' => 1, 'output' => 2]]), $gateway, $runs),
         ))->register();
         rest_get_server();
     };
@@ -150,6 +159,7 @@ beforeEach(function (): void {
             "/runs/{$proposed}/apply" => [Capability::Approve, [], 200],
             "/runs/{$written}/undo" => [Capability::Approve, [], 200],
             "/runs/{$third}/cancel" => [Capability::Approve, [], 200],
+            '/tasks/estimate' => [Capability::RunTasks, ['agent' => $this->agent], 200],
         ];
     };
     $this->untouched = function (array $routes): void {
@@ -330,4 +340,62 @@ it('cancels a waiting run once, and takes its request off the inbox', function (
         ->and(array_column($this->approvals->pending(100), 'id'))->not->toContain($approval)
         ->and(($this->post_to)("/runs/{$run}/cancel")->get_status())->toBe(409)
         ->and(($this->post_to)('/runs/'.wp_generate_uuid4().'/cancel')->get_status())->toBe(404);
+});
+
+it('prices a task without running anything', function (): void {
+    ($this->as)('adi_run_tasks');
+    $before = $this->runs->count($this->agent, null);
+    $estimate = ($this->post_to)('/tasks/estimate', ['agent' => $this->agent, 'inputs' => ['task' => str_repeat('word ', 500)]])->get_data();
+
+    expect($estimate['model'])->toBe('fake/model')
+        ->and($estimate['call_micros'])->toBeGreaterThan(0)
+        ->and($estimate['average_run_micros'])->toBeNull()
+        ->and($this->runs->count($this->agent, null))->toBe($before);
+});
+
+it('shows what a waiting call would change, without writing it', function (): void {
+    global $wpdb, $wp_rest_server;
+
+    $queued = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual(), occurrence: uniqid('', true)), new DateTimeImmutable, initiatedBy: 7);
+    $this->runs->add($queued);
+    $this->runs->update($this->runs->update($queued->become(RunStatus::Running, new DateTimeImmutable))->become(RunStatus::AwaitingApproval, new DateTimeImmutable));
+    $run = $queued->id;
+    $call = new ToolCall('9', $this->ability, ['id' => $this->post, 'field' => 'post_title', 'value' => 'Proposed'], position: 3, index: 0);
+    $this->approvals->request($asked = Approval::of($run, 3, 0, $call, new DateTimeImmutable));
+    $conversations = new WpdbConversationStore($wpdb);
+
+    foreach ([Message::user('Task.'), Message::model(''), Message::user('More.'), Message::model('The title is unclear.', $call)] as $position => $message) {
+        $conversations->append($run, $position, $message);
+    }
+
+    $read = function (bool $redacted, bool $fourEyes) use ($conversations, $asked, &$wp_rest_server): array {
+        remove_all_actions('rest_api_init');
+        $wp_rest_server = null;
+        (new RestApi($this->agents, $this->runs, $this->journal, $this->approvals, $this->changesets, redacted: $redacted, fourEyes: $fourEyes, conversations: $conversations, preview: $this->gateway))->register();
+        rest_get_server();
+
+        $request = new WP_REST_Request('GET', '/adi/v1/approvals');
+        $request->set_query_params(['per_page' => 100]);
+
+        return array_column(rest_do_request($request)->get_data(), null, 'id')[$asked->id];
+    };
+
+    ($this->as)('adi_approve');
+    $seen = $read(false, false);
+
+    expect($seen['justification'])->toBe('The title is unclear.')
+        ->and($seen['changes'][0]['before'])->toBe(['post_title' => 'Old'])
+        ->and($seen['changes'][0]['after'])->toBe(['post_title' => 'Proposed'])
+        ->and($seen['may_approve'])->toBeTrue()
+        ->and(($this->title)())->toBe('Old')
+        ->and($this->changesets->of($run))->toBe([])
+        ->and($read(true, false)['justification'])->toBeNull();
+});
+
+it('lists the dry runs that wait to be applied', function (): void {
+    $proposed = ($this->ran)(true);
+    $written = ($this->ran)();
+    $ids = array_column(array_map(static fn (Run $run): array => ['id' => $run->id], $this->runs->matching(new RunFilter($this->agent, awaitingApply: true), 10, 0)), 'id');
+
+    expect($ids)->toBe([$proposed])->not->toContain($written);
 });

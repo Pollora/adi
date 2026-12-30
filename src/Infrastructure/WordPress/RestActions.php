@@ -9,6 +9,7 @@ use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ApplyChangeset;
 use Pollora\Adi\Application\CancelRun;
 use Pollora\Adi\Application\DecideApproval;
+use Pollora\Adi\Application\EstimateTask;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
 use Pollora\Adi\Domain\Access\Capability;
@@ -47,6 +48,7 @@ final readonly class RestActions
      * @param  Closure(): UndoRun  $undo
      * @param  bool  $applicationPasswordsMayDecide  Let an integration approve, apply and undo.
      * @param  (Closure(): CancelRun)|null  $cancel  Without it, there is no route to cancel.
+     * @param  (Closure(): EstimateTask)|null  $estimate  Without it, there is no route to price a task.
      */
     public function __construct(
         private AgentRegistry $agents,
@@ -59,6 +61,7 @@ final readonly class RestActions
         AgentAccount $account = new AgentAccount,
         private bool $applicationPasswordsMayDecide = false,
         private ?Closure $cancel = null,
+        private ?Closure $estimate = null,
     ) {
         $this->route = new RestRoute($account);
     }
@@ -79,6 +82,13 @@ final readonly class RestActions
             'dry_run' => ['type' => 'boolean', 'default' => false],
             'key' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100],
         ]);
+
+        if ($this->estimate instanceof Closure) {
+            $this->route->add(WP_REST_Server::CREATABLE, '/tasks/estimate', Capability::RunTasks, $this->estimateTask(...), [
+                'agent' => ['type' => 'string', 'required' => true, 'maxLength' => 191, 'pattern' => '^'.RestRoute::AGENT.'\z'],
+                'inputs' => ['type' => 'object', 'default' => []],
+            ]);
+        }
 
         $comment = ['comment' => ['type' => 'string', 'maxLength' => 2000, 'default' => '']];
 
@@ -137,6 +147,31 @@ final readonly class RestActions
         }
 
         return new WP_REST_Response(['id' => $run->id, 'agent' => $run->agentId, 'status' => $run->status->value, 'dry_run' => $run->dryRun], 201);
+    }
+
+    /**
+     * @param  WP_REST_Request<array<string, mixed>>  $request
+     */
+    private function estimateTask(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $agent = (string) $request['agent'];
+
+        if (! $this->estimate instanceof Closure || ! $this->agents->has($agent)) {
+            return RestRoute::notFound('There is no such agent.');
+        }
+
+        try {
+            $estimate = ($this->estimate)()->estimate($agent, (array) $request['inputs']);
+        } catch (InvalidAgentDefinitionException) {
+            return new WP_Error('adi_agent_invalid', 'This agent is declared wrong: it cannot be given a task.', ['status' => 409]);
+        }
+
+        return new WP_REST_Response([
+            'model' => $estimate->model === null ? null : $estimate->model->provider.'/'.$estimate->model->model,
+            'call_micros' => $estimate->call?->micros,
+            'run_cap_micros' => $estimate->cap?->micros,
+            'average_run_micros' => $estimate->average?->micros,
+        ]);
     }
 
     /**

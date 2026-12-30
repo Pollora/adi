@@ -7,6 +7,7 @@ namespace Pollora\Adi\Application;
 use Closure;
 use DateTimeImmutable;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Approval\FourEyes;
 use Pollora\Adi\Domain\Exception\ApprovalException;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\Reviewers;
@@ -91,7 +92,7 @@ final readonly class DecideApproval
             throw ApprovalException::runNotWaiting($approval->runId);
         }
 
-        if ($approved && $this->fourEyes && $run->initiatedBy === $userId) {
+        if ($approved && FourEyes::forbids($this->fourEyes, $run, $userId)) {
             throw ApprovalException::ownRequest($userId);
         }
 
