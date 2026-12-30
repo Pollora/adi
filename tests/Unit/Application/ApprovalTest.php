@@ -322,3 +322,31 @@ it('lets another person approve with four eyes, and anyone when nobody asked for
 
     expect($this->approvals->find($request->id)?->approved)->toBeTrue();
 })->with(['asked by another' => 5, 'asked by nobody' => null]);
+
+it('runs what a person changed, and says so to the model', function (): void {
+    ($this->agent)();
+    $call = new ToolCall('1', 'site/delete', ['id' => 1], position: 1, index: 0);
+    $approval = Approval::of('run', 1, 0, $call, new DateTimeImmutable);
+    $edited = new Approval($approval->id, 'run', 1, 0, $approval->ability, $approval->arguments, $approval->fingerprint, $approval->requestedAt, approved: true, editedArguments: ['id' => 2]);
+    $refused = new Approval($approval->id, 'run', 1, 0, $approval->ability, $approval->arguments, $approval->fingerprint, $approval->requestedAt, approved: false, editedArguments: ['id' => 2]);
+
+    expect($edited->approvedCall($call)->arguments)->toBe(['id' => 2])
+        ->and($edited->approvedCall($call)->id)->toBe('1')
+        ->and($edited->asked($call))->toBeTrue()
+        ->and($refused->approvedCall($call))->toBe($call)
+        ->and($edited->approvedCall(new ToolCall('1', 'site/delete', ['id' => 3])))->arguments->toBe(['id' => 3]);
+});
+
+it('makes the call with the approved arguments, records them and tells the model', function (): void {
+    $run = ($this->stopped)(($this->delete)());
+    [$request] = ($this->pending)();
+    $this->approvals->decide($request->id, true, 3, new DateTimeImmutable, '', 3, ['id' => 9]);
+    $this->doubles->onExecute = function (ToolCall $call) use (&$made): void {
+        $made = $call->arguments;
+    };
+
+    expect(($this->execute)($run->id))->toBe(RunStatus::Completed)
+        ->and($made)->toBe(['id' => 9])
+        ->and($this->doubles->conversations[$run->id][2]->toolResults[0]->content['note'])->toContain('changed its arguments', '{"id":9}')
+        ->and($this->approvals->find($request->id)?->arguments)->toBe(['id' => 7]);
+});

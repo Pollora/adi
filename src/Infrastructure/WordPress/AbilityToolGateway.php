@@ -10,6 +10,7 @@ use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Exception\AgentAccountException;
+use Pollora\Adi\Domain\Port\CallReview;
 use Pollora\Adi\Domain\Port\ChangePreview;
 use Pollora\Adi\Domain\Port\ChangesetApplication;
 use Pollora\Adi\Domain\Port\ChangesetStore;
@@ -64,7 +65,7 @@ use WP_User;
  * A dry run only calls preview(), and keeps what it says as pending changes. A write
  * that could not be undone is not proposed.
  */
-final class AbilityToolGateway implements ChangePreview, ChangesetApplication, PublicationCheck, Simulation, ToolGateway
+final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetApplication, PublicationCheck, Simulation, ToolGateway
 {
     /** Statuses a visitor never sees. Any other one, known or not, is taken for a publication. */
     private const array HIDDEN_STATUSES = ['', 'auto-draft', 'draft', 'inherit', 'pending', 'trash'];
@@ -138,6 +139,45 @@ final class AbilityToolGateway implements ChangePreview, ChangesetApplication, P
     public function simulate(ToolCall $call, Run $run): ToolResult
     {
         return $this->guarded($call, $run, fn (WP_Ability $ability, mixed $input): ToolResult => $this->proposed($ability, $call, $run, $input));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * The person is asked first, as themselves, then the agent, as when the call runs.
+     */
+    public function refusalOfEdit(ToolCall $call, Run $run, int $editorId): ?string
+    {
+        $ability = wp_has_ability($call->ability) ? wp_get_ability($call->ability) : null;
+
+        if (! $ability instanceof WP_Ability) {
+            return 'This ability is not available on this site.';
+        }
+
+        $previous = get_current_user_id();
+        $input = $call->arguments === [] && $ability->get_input_schema() === [] ? null : $call->arguments;
+
+        try {
+            wp_set_current_user($editorId);
+
+            if ($this->permissionOf($ability, $input) !== true) {
+                return 'You are not allowed to do this yourself.';
+            }
+        } catch (Throwable) {
+            return 'Your right to do this could not be checked.';
+        } finally {
+            wp_set_current_user($previous);
+        }
+
+        return $this->guarded($call, $run, function (WP_Ability $ability, mixed $input) use ($call): ToolResult {
+            $refused = $this->previews($ability) ? $this->plan($ability, $input) : $this->checked($ability, $input)['refused'];
+
+            return match (true) {
+                $refused instanceof WP_Error => ToolResult::failure($call, $refused->get_error_message()),
+                is_string($refused) => ToolResult::failure($call, $refused),
+                default => ToolResult::success($call, null),
+            };
+        })->error;
     }
 
     /**
@@ -672,6 +712,34 @@ final class AbilityToolGateway implements ChangePreview, ChangesetApplication, P
     }
 
     /**
+     * The input of a call as the ability would take it, or why it would not: its
+     * schema, then what the current user may do.
+     *
+     * @return array{input: mixed, refused: WP_Error|string|null}
+     */
+    private function checked(WP_Ability $ability, mixed $input): array
+    {
+        // Since WordPress 7.2, callbacks expect prepared input.
+        $prepared = version_compare(wp_get_wp_version(), '7.2', '>=') ? $ability->prepare_input($input) : $ability->normalize_input($input);
+
+        if ($prepared instanceof WP_Error) {
+            return ['input' => null, 'refused' => $prepared];
+        }
+
+        $valid = $ability->validate_input($prepared);
+
+        if ($valid instanceof WP_Error) {
+            return ['input' => null, 'refused' => $valid];
+        }
+
+        if ($ability->check_permissions($prepared) !== true) {
+            return ['input' => null, 'refused' => 'The agent user is not allowed to do this.'];
+        }
+
+        return ['input' => $prepared, 'refused' => null];
+    }
+
+    /**
      * What a call would change, after the checks of execute(), which preview() passes none of.
      *
      * @return list<Change>|WP_Error|string|null A string says why the call is refused; null,
@@ -679,22 +747,13 @@ final class AbilityToolGateway implements ChangePreview, ChangesetApplication, P
      */
     private function plan(WP_Ability $ability, mixed $input): array|WP_Error|string|null
     {
-        // Since WordPress 7.2, callbacks expect prepared input.
-        $prepared = version_compare(wp_get_wp_version(), '7.2', '>=') ? $ability->prepare_input($input) : $ability->normalize_input($input);
+        $prepared = $this->checked($ability, $input);
 
-        if ($prepared instanceof WP_Error) {
-            return $prepared;
+        if ($prepared['refused'] !== null) {
+            return $prepared['refused'];
         }
 
-        $valid = $ability->validate_input($prepared);
-
-        if ($valid instanceof WP_Error) {
-            return $valid;
-        }
-
-        if ($ability->check_permissions($prepared) !== true) {
-            return 'The agent user is not allowed to do this.';
-        }
+        $prepared = $prepared['input'];
 
         $preview = [$ability, 'preview'];
         assert(is_callable($preview));

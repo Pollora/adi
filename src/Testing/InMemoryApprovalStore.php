@@ -41,7 +41,7 @@ final class InMemoryApprovalStore implements ApprovalStore
         return array_values(array_filter($this->approvals, static fn (Approval $approval): bool => $approval->runId === $runId));
     }
 
-    public function decide(string $id, bool $approved, int $by, DateTimeImmutable $at, string $comment, ?int $editorialOwner): bool
+    public function decide(string $id, bool $approved, int $by, DateTimeImmutable $at, string $comment, ?int $editorialOwner, ?array $edited = null): bool
     {
         $held = $this->approvals[$id] ?? null;
 
@@ -49,7 +49,7 @@ final class InMemoryApprovalStore implements ApprovalStore
             return false;
         }
 
-        $this->approvals[$id] = new Approval($held->id, $held->runId, $held->position, $held->index, $held->ability, $held->arguments, $held->fingerprint, $held->requestedAt, $approved, $by, $at, $comment === '' ? null : $comment, $editorialOwner);
+        $this->approvals[$id] = new Approval($held->id, $held->runId, $held->position, $held->index, $held->ability, $held->arguments, $held->fingerprint, $held->requestedAt, $approved, $by, $at, $comment === '' ? null : $comment, $editorialOwner, $edited);
 
         return true;
     }

@@ -173,7 +173,7 @@ final class WpdbRunContent implements ChangeContent, PendingContent, RunContent
         ));
 
         foreach ($ids as $id) {
-            $this->write((string) $this->database->prepare("UPDATE %i SET arguments = '[]', comment = NULL, redacted = 1 WHERE id = %s", $this->schema->approvals(), $id));
+            $this->write((string) $this->database->prepare("UPDATE %i SET arguments = '[]', edited_arguments = NULL, comment = NULL, redacted = 1 WHERE id = %s", $this->schema->approvals(), $id));
         }
 
         return count($ids);

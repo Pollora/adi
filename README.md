@@ -324,7 +324,8 @@ $fourEyes = false; // give the same answer to both use cases below
 | `GET /tasks/agents`, `POST /tasks/estimate` (`agent`, `inputs`) | `adi_run_tasks` |
 | `POST /agents/{id}/settings` (`enabled`, `schedule`, `budget`, `approval`; `null` gives a field back to the code) | `adi_manage_agents`, plus `adi_manage_budgets` for `budget` |
 | `GET /runs?awaiting_apply=1`, dry runs whose changes wait | `adi_approve` |
-| `POST /approvals/{id}/approve`, `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
+| `POST /approvals/{id}/approve` (`comment`, `arguments` to approve others than asked), `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
+| `POST /approvals/{id}/preview` (`arguments`), what changed arguments would do | `adi_approve` |
 | `POST /runs/{id}/apply`, `POST /runs/{id}/undo`, `POST /runs/{id}/cancel` | `adi_approve` |
 
 What the admin changes is kept by a `SettingsStore` and applied by the registry, so give it one before agents are read:
