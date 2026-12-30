@@ -131,8 +131,9 @@ final readonly class RestBudgets
         }
 
         try {
-            // Who may change budgets may change all of them, so may also start over.
-            ($this->change)()->change($changes, get_current_user_id(), startOver: true);
+            // Starting over drops the cap: only for a request that says what the cap is.
+            // A read that failed for a moment would otherwise remove it unnoticed.
+            ($this->change)()->change($changes, get_current_user_id(), startOver: array_key_exists('site_monthly', $changes));
         } catch (InvalidBudgetSettingsException $error) {
             return new WP_Error('adi_budget_refused', $error->getMessage(), ['status' => 400]);
         }

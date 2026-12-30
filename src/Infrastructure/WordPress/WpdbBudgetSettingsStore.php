@@ -14,9 +14,9 @@ use Pollora\Adi\Domain\Port\BudgetSettingsStore;
 use wpdb;
 
 /**
- * One option. Read from the database each time and past the object cache: a cap
- * lowered applies to a process already at work, and a database that does not answer
- * is not taken for "no cap".
+ * One option. Read from the database each time and past the object cache, so that a
+ * database that does not answer is not taken for "no cap". A ledger takes the cap
+ * when it is built: a run already at work keeps the one it started with.
  */
 final readonly class WpdbBudgetSettingsStore implements BudgetSettingsStore
 {
