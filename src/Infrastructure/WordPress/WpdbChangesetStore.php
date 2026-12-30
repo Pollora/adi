@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace Pollora\Adi\Infrastructure\WordPress;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\Domain\Change\Change;
 use Pollora\Adi\Domain\Change\ChangeStatus;
 use Pollora\Adi\Domain\Change\RecordedChange;
+use Pollora\Adi\Domain\Exception\ChangesetException;
 use Pollora\Adi\Domain\Exception\RunStoreException;
-use Pollora\Adi\Domain\Port\PendingChangesets;
+use Pollora\Adi\Domain\Port\UndoableChangesets;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use wpdb;
 
 /**
  * Changesets in the database of the site. RunSchema creates their table.
  */
-final class WpdbChangesetStore implements PendingChangesets
+final class WpdbChangesetStore implements UndoableChangesets
 {
+    /** Seconds to wait for another process to be done with a run. */
+    private const int LOCK_WAIT = 5;
+
     private readonly RunSchema $schema;
 
     /**
@@ -118,6 +123,48 @@ final class WpdbChangesetStore implements PendingChangesets
         }
 
         return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function exclusively(string $runId, Closure $work): mixed
+    {
+        // Names are shared by the whole database server, so the table is part of it.
+        $lock = 'adi_'.md5($this->schema->changesets().'|'.$runId);
+
+        if ((int) $this->database->get_var($this->database->prepare('SELECT GET_LOCK(%s, %d)', $lock, self::LOCK_WAIT)) !== 1) {
+            throw ChangesetException::busy($runId);
+        }
+
+        try {
+            return $work();
+        } finally {
+            $this->database->get_var($this->database->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function undoing(int $id): void
+    {
+        $this->mark($id, ChangeStatus::Undoing);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function undone(int $id): void
+    {
+        $this->mark($id, ChangeStatus::Undone);
+    }
+
+    private function mark(int $id, ChangeStatus $status): void
+    {
+        if ($this->database->update($this->schema->changesets(), ['status' => $status->value], ['id' => $id], ['%s'], ['%d']) === false) {
+            throw RunStoreException::writeFailed($this->database->last_error);
+        }
     }
 
     /**

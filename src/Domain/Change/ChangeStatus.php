@@ -22,4 +22,9 @@ enum ChangeStatus: string
 
     /** The ability reported a failure: the state read back tells what it still changed. */
     case Failed = 'failed';
+
+    /** Being put back. Left so, the undo stopped part way and can be asked again. */
+    case Undoing = 'undoing';
+
+    case Undone = 'undone';
 }
