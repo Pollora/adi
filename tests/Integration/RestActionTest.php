@@ -6,14 +6,17 @@ use Pollora\Adi\AgentBuilder;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ApplyChangeset;
 use Pollora\Adi\Application\CancelRun;
+use Pollora\Adi\Application\ChangeSettings;
 use Pollora\Adi\Application\DecideApproval;
 use Pollora\Adi\Application\EstimateTask;
 use Pollora\Adi\Application\SettleRun;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
 use Pollora\Adi\Domain\Access\Capability;
+use Pollora\Adi\Domain\Agent\AdminField;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
+use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
 use Pollora\Adi\Domain\Model\Message;
 use Pollora\Adi\Domain\Port\Dispatcher;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
@@ -36,6 +39,7 @@ use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbSettingsStore;
 
 require_once __DIR__.'/run.php';
 require_once __DIR__.'/undo.php';
@@ -51,7 +55,10 @@ beforeEach(function (): void {
     $ability = 'it/undo-'.$suffix;
     registerUndoableAbility($ability);
     $agents = new AgentRegistry;
-    $agents->add((new AgentBuilder($this->agent))->instructions('Write.')->uses($ability));
+    $settings = new WpdbSettingsStore($wpdb);
+    $agents->useSettings($settings);
+    $this->settings = $settings;
+    $agents->add((new AgentBuilder($this->agent))->instructions('Write.')->uses($ability)->adminEditable(AdminField::Enabled, AdminField::Budget));
     $account = new AgentAccount;
     $user = $account->id($this->agent);
     get_userdata($user)->add_cap('edit_posts');
@@ -75,7 +82,7 @@ beforeEach(function (): void {
     [$this->agents, $this->journal, $this->gateway, $this->ability] = [$agents, $journal, $gateway, $ability];
     $this->runs = $runs;
     $this->approvals = $approvals;
-    $this->wire = function (bool $fourEyes = false, bool $passwords = false) use ($agents, $runs, $journal, $approvals, $changesets, $killSwitch, $gateway, $dispatcher, $account): void {
+    $this->wire = function (bool $fourEyes = false, bool $passwords = false) use ($settings, $agents, $runs, $journal, $approvals, $changesets, $killSwitch, $gateway, $dispatcher, $account): void {
         global $wp_rest_server;
 
         remove_all_actions('rest_api_init');
@@ -92,6 +99,7 @@ beforeEach(function (): void {
             $passwords,
             static fn (): CancelRun => new CancelRun($runs, $journal, $account),
             static fn (): EstimateTask => new EstimateTask($agents, new ConfiguredModelRouter(['standard' => ['fake/model']]), new ConfiguredPricingSource(['fake/model' => ['input' => 1, 'output' => 2]]), $gateway, $runs),
+            static fn (): ChangeSettings => new ChangeSettings($agents, $settings),
         ))->register();
         rest_get_server();
     };
@@ -160,6 +168,7 @@ beforeEach(function (): void {
             "/runs/{$written}/undo" => [Capability::Approve, [], 200],
             "/runs/{$third}/cancel" => [Capability::Approve, [], 200],
             '/tasks/estimate' => [Capability::RunTasks, ['agent' => $this->agent], 200],
+            "/agents/{$this->agent}/settings" => [Capability::ManageAgents, ['enabled' => true], 200],
         ];
     };
     $this->untouched = function (array $routes): void {
@@ -398,4 +407,34 @@ it('lists the dry runs that wait to be applied', function (): void {
     $ids = array_column(array_map(static fn (Run $run): array => ['id' => $run->id], $this->runs->matching(new RunFilter($this->agent, awaitingApply: true), 10, 0)), 'id');
 
     expect($ids)->toBe([$proposed])->not->toContain($written);
+});
+
+it('lets the admin change what the code opened, and switches an agent off', function (): void {
+    $route = "/agents/{$this->agent}/settings";
+    ($this->as)('adi_manage_agents', 'adi_run_tasks');
+
+    expect(($this->post_to)($route, ['approval' => 'writes'])->get_status())->toBe(400)
+        ->and(($this->post_to)($route, ['budget' => ['month_micros' => 1]])->get_status())->toBe(403)
+        ->and(($this->post_to)($route, ['schedule' => 'never-ever'])->get_status())->toBe(400)
+        ->and(($this->post_to)($route, ['enabled' => false])->get_status())->toBe(200)
+        ->and($this->settings->of($this->agent)->enabled)->toBeFalse()
+        ->and(($this->post_to)('/tasks', ['agent' => $this->agent])->get_status())->toBe(409);
+
+    expect(($this->post_to)($route, ['enabled' => null])->get_status())->toBe(200)
+        ->and($this->settings->of($this->agent)->isEmpty())->toBeTrue()
+        ->and(($this->post_to)('/tasks', ['agent' => $this->agent])->get_status())->toBe(201);
+});
+
+it('keeps a budget as it was saved, and refuses settings it cannot read', function (): void {
+    global $wpdb;
+
+    ($this->as)('adi_manage_agents', 'adi_manage_budgets');
+
+    expect(($this->post_to)("/agents/{$this->agent}/settings", ['budget' => ['run_micros' => 5, 'month_micros' => null]])->get_status())->toBe(200)
+        ->and($this->settings->of($this->agent)->budget['perRun']?->micros)->toBe(5)
+        ->and($this->settings->of($this->agent)->budget['perMonth'])->toBeNull();
+
+    $wpdb->update($wpdb->options, ['option_value' => '{"enabled":"no"}'], ['option_name' => WpdbSettingsStore::PREFIX.$this->agent]);
+
+    expect(fn () => $this->settings->of($this->agent))->toThrow(InvalidAgentDefinitionException::class);
 });

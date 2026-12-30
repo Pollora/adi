@@ -31,6 +31,7 @@ final readonly class AgentDefinition
      * @param  list<Trigger>  $triggers
      * @param  list<AdminField>  $adminEditable
      * @param  class-string|null  $output  Class whose properties describe the answer, or null for free text.
+     * @param  bool  $enabled  False once the admin switched it off.
      *
      * @throws InvalidAgentDefinitionException When the agent could not run safely as declared.
      */
@@ -45,6 +46,7 @@ final readonly class AgentDefinition
         public array $triggers = [],
         public array $adminEditable = [],
         public ?string $output = null,
+        public bool $enabled = true,
     ) {
         if (preg_match(self::ID_PATTERN, $id) !== 1) {
             throw InvalidAgentDefinitionException::malformedId($id);

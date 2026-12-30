@@ -8,11 +8,14 @@ use Closure;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ApplyChangeset;
 use Pollora\Adi\Application\CancelRun;
+use Pollora\Adi\Application\ChangeSettings;
 use Pollora\Adi\Application\DecideApproval;
 use Pollora\Adi\Application\EstimateTask;
 use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
 use Pollora\Adi\Domain\Access\Capability;
+use Pollora\Adi\Domain\Agent\AdminField;
+use Pollora\Adi\Domain\Agent\ApprovalRequirement;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Change\Unrestored;
@@ -21,6 +24,7 @@ use Pollora\Adi\Domain\Exception\ApprovalException;
 use Pollora\Adi\Domain\Exception\ChangesetException;
 use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
 use Pollora\Adi\Domain\Exception\InvalidRunInputException;
+use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\Run;
@@ -41,6 +45,8 @@ final readonly class RestActions
 {
     private RestRoute $route;
 
+    private AgentAccount $account;
+
     /**
      * @param  Closure(): StartRun  $start
      * @param  Closure(): DecideApproval  $decide
@@ -49,6 +55,7 @@ final readonly class RestActions
      * @param  bool  $applicationPasswordsMayDecide  Let an integration approve, apply and undo.
      * @param  (Closure(): CancelRun)|null  $cancel  Without it, there is no route to cancel.
      * @param  (Closure(): EstimateTask)|null  $estimate  Without it, there is no route to price a task.
+     * @param  (Closure(): ChangeSettings)|null  $settings  Without it, there is no route to change the settings of an agent.
      */
     public function __construct(
         private AgentRegistry $agents,
@@ -62,7 +69,9 @@ final readonly class RestActions
         private bool $applicationPasswordsMayDecide = false,
         private ?Closure $cancel = null,
         private ?Closure $estimate = null,
+        private ?Closure $settings = null,
     ) {
+        $this->account = $account;
         $this->route = new RestRoute($account);
     }
 
@@ -90,6 +99,18 @@ final readonly class RestActions
             ]);
         }
 
+        if ($this->settings instanceof Closure) {
+            $this->route->add(WP_REST_Server::CREATABLE, '/agents/(?P<id>'.RestRoute::AGENT.')/settings', Capability::ManageAgents, $this->changeSettings(...), [
+                'enabled' => ['type' => ['boolean', 'null']],
+                'schedule' => ['type' => ['string', 'null'], 'maxLength' => 64],
+                'budget' => ['type' => ['object', 'null'], 'additionalProperties' => false, 'properties' => [
+                    'run_micros' => ['type' => ['integer', 'null'], 'minimum' => 0],
+                    'month_micros' => ['type' => ['integer', 'null'], 'minimum' => 0],
+                ]],
+                'approval' => ['type' => ['string', 'null'], 'enum' => [...array_column(ApprovalRequirement::cases(), 'value'), null]],
+            ], $this->personOnly(...));
+        }
+
         $comment = ['comment' => ['type' => 'string', 'maxLength' => 2000, 'default' => '']];
 
         foreach (['approve' => true, 'refuse' => false] as $verb => $approved) {
@@ -111,9 +132,72 @@ final readonly class RestActions
      */
     private function decision(string $path, Closure $answer, array $arguments = []): void
     {
-        $this->route->add(WP_REST_Server::CREATABLE, $path, Capability::Approve, $answer, $arguments, fn (): true|WP_Error => $this->applicationPasswordsMayDecide || rest_get_authenticated_app_password() === null
+        $this->route->add(WP_REST_Server::CREATABLE, $path, Capability::Approve, $answer, $arguments, $this->personOnly(...));
+    }
+
+    private function personOnly(): true|WP_Error
+    {
+        return $this->applicationPasswordsMayDecide || rest_get_authenticated_app_password() === null
             ? true
-            : new WP_Error('adi_person_required', 'This is decided by a person signed in to the site, not with an application password.', ['status' => 403]));
+            : new WP_Error('adi_person_required', 'This is decided by a person signed in to the site, not with an application password.', ['status' => 403]);
+    }
+
+    /**
+     * @param  WP_REST_Request<array<string, mixed>>  $request
+     */
+    private function changeSettings(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $agent = (string) $request['id'];
+
+        if (! $this->settings instanceof Closure || ! $this->agents->has($agent)) {
+            return RestRoute::notFound('There is no such agent.');
+        }
+
+        $budgets = $this->account->may(get_current_user_id(), Capability::ManageBudgets);
+        $changes = [];
+
+        foreach (AdminField::cases() as $field) {
+            if (! $request->has_param($field->value)) {
+                continue;
+            }
+
+            $value = $request[$field->value];
+
+            if ($field === AdminField::Budget && ! $budgets) {
+                return new WP_Error('adi_forbidden', 'You are not allowed to change a budget.', ['status' => 403]);
+            }
+
+            if ($field === AdminField::Schedule && is_string($value) && $value !== '' && ! isset(wp_get_schedules()[$value])) {
+                return new WP_Error('adi_unknown_schedule', 'WP-Cron does not know this recurrence.', ['status' => 400]);
+            }
+
+            $changes[$field->value] = match (true) {
+                $value === null => null,
+                $field === AdminField::Enabled => (bool) $value,
+                $field === AdminField::Schedule => (string) $value,
+                $field === AdminField::Budget => $this->budget((array) $value),
+                $field === AdminField::Approval => ApprovalRequirement::from((string) $value),
+            };
+        }
+
+        try {
+            ($this->settings)()->change($agent, $changes, get_current_user_id(), $budgets);
+        } catch (InvalidAgentDefinitionException $error) {
+            return new WP_Error('adi_setting_refused', $error->getMessage(), ['status' => 400]);
+        }
+
+        return new WP_REST_Response(['id' => $agent]);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $value
+     * @return array{perRun: Money|null, perMonth: Money|null}
+     */
+    private function budget(array $value): array
+    {
+        $money = static fn (mixed $micros): ?Money => is_numeric($micros) ? Money::micros((int) $micros) : null;
+
+        return ['perRun' => $money($value['run_micros'] ?? null), 'perMonth' => $money($value['month_micros'] ?? null)];
     }
 
     /**

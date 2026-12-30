@@ -66,7 +66,7 @@ final readonly class StartRun
     ): ?Run {
         $dryRun = $this->agents->get($agentId)->policy->dryRun || $dryRun;
 
-        if ($this->killSwitch->stops($agentId)) {
+        if ($this->killSwitch->stops($agentId) || ! $this->agents->isEnabled($agentId)) {
             throw AgentStoppedException::named($agentId);
         }
 

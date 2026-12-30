@@ -226,6 +226,16 @@ final class AgentBuilder
     }
 
     /**
+     * What the admin may change, without rendering the instructions.
+     *
+     * @return list<AdminField>
+     */
+    public function declaredAdminEditable(): array
+    {
+        return $this->adminEditable;
+    }
+
+    /**
      * Expect a structured answer, described by the properties of a class.
      *
      * @param  class-string  $class

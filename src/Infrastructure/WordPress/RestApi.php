@@ -9,8 +9,10 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Access\Capability;
+use Pollora\Adi\Domain\Agent\AdminField;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
 use Pollora\Adi\Domain\Agent\Trigger;
+use Pollora\Adi\Domain\Agent\TriggerType;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Approval\FourEyes;
 use Pollora\Adi\Domain\Budget\Spending;
@@ -215,6 +217,8 @@ final readonly class RestApi
             return ['id' => $id, 'valid' => false];
         }
 
+        $declared = $this->agents->declared($id);
+
         return [
             'id' => $agent->id,
             'valid' => true,
@@ -222,6 +226,9 @@ final readonly class RestApi
             'abilities' => $agent->abilities,
             'dry_run' => $agent->policy->dryRun,
             'triggers' => array_map(static fn (Trigger $trigger): array => ['type' => $trigger->type->value, 'name' => $trigger->name], $agent->triggers),
+            'editable' => array_map(static fn (AdminField $field): string => $field->value, $declared->adminEditable),
+            'settings' => $this->settingsOf($agent),
+            'declared' => $this->settingsOf($declared),
         ] + $this->standing($agent);
     }
 
@@ -414,5 +421,23 @@ final readonly class RestApi
         }
 
         return new WP_REST_Response($agents);
+    }
+
+    /**
+     * The values an admin may change, as they stand in a definition.
+     *
+     * @return array<string, mixed>
+     */
+    private function settingsOf(AgentDefinition $agent): array
+    {
+        $schedules = array_values(array_filter($agent->triggers, static fn (Trigger $trigger): bool => $trigger->type === TriggerType::Schedule));
+
+        return [
+            'enabled' => $agent->enabled,
+            'schedule' => $schedules[0]->name ?? '',
+            'run_micros' => $agent->budget->perRun?->micros,
+            'month_micros' => $agent->budget->perMonth?->micros,
+            'approval' => $agent->policy->approval->value,
+        ];
     }
 }
