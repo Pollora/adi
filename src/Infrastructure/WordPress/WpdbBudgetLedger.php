@@ -9,10 +9,12 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\Domain\Agent\AgentBudget;
 use Pollora\Adi\Domain\Budget\Reservation;
+use Pollora\Adi\Domain\Budget\Spending;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
 use Pollora\Adi\Domain\Exception\BudgetLedgerException;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\BudgetLedger;
+use Pollora\Adi\Domain\Port\BudgetReader;
 use Pollora\Adi\Domain\Run\Run;
 use Throwable;
 use wpdb;
@@ -28,7 +30,7 @@ use wpdb;
  *
  * Do not call it inside a transaction of your own: MySQL would commit it.
  */
-final class WpdbBudgetLedger implements BudgetLedger
+final class WpdbBudgetLedger implements BudgetLedger, BudgetReader
 {
     /** A transaction chosen as the victim of a deadlock is run again. */
     private const int ATTEMPTS = 3;
@@ -66,11 +68,10 @@ final class WpdbBudgetLedger implements BudgetLedger
      */
     public function reserve(Run $run, AgentBudget $budget, Money $amount): Reservation
     {
-        $month = ($this->now)()->format('Y-m');
         $caps = [
-            "agent:{$run->agentId}:{$month}" => $budget->perMonth,
+            $this->agentEnvelope($run->agentId) => $budget->perMonth,
             "run:{$run->id}" => $budget->perRun,
-            "site:{$month}" => $this->siteMonthly,
+            $this->siteEnvelope() => $this->siteMonthly,
         ];
 
         // Outside the transaction: inside it, two runs creating the same row would deadlock.
@@ -92,6 +93,31 @@ final class WpdbBudgetLedger implements BudgetLedger
         }
 
         return $reservation;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws BudgetLedgerException
+     */
+    public function site(): Spending
+    {
+        return $this->spending($this->siteEnvelope());
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws BudgetLedgerException
+     */
+    public function agent(string $agentId): Spending
+    {
+        return $this->spending($this->agentEnvelope($agentId));
+    }
+
+    public function siteCap(): ?Money
+    {
+        return $this->siteMonthly;
     }
 
     /**
@@ -173,6 +199,24 @@ final class WpdbBudgetLedger implements BudgetLedger
         } while (count($ids) === self::BATCH);
 
         return $released;
+    }
+
+    private function spending(string $envelope): Spending
+    {
+        $row = $this->database->get_row($this->database->prepare('SELECT spent, reserved FROM %i WHERE envelope = %s', $this->schema->budgets(), $envelope), ARRAY_A);
+        $this->checkRead();
+
+        return new Spending(Money::micros((int) ($row['spent'] ?? 0)), Money::micros((int) ($row['reserved'] ?? 0)));
+    }
+
+    private function agentEnvelope(string $agentId): string
+    {
+        return "agent:{$agentId}:".($this->now)()->format('Y-m');
+    }
+
+    private function siteEnvelope(): string
+    {
+        return 'site:'.($this->now)()->format('Y-m');
     }
 
     /**

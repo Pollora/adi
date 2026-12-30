@@ -8,6 +8,7 @@ use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Change\Change;
+use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
@@ -16,10 +17,13 @@ use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
 use Pollora\Adi\Infrastructure\WordPress\Capabilities;
+use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
 use Pollora\Adi\Infrastructure\WordPress\RestApi;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpdbApprovalStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbBudgetLedger;
 use Pollora\Adi\Infrastructure\WordPress\WpdbChangesetStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
@@ -236,4 +240,46 @@ it('never sends what a run was given on a site that redacts', function (): void 
     ($this->as)('adi_view', 'adi_approve');
 
     expect(($this->get)("/runs/{$this->run}")->get_data())->not->toHaveKey('inputs');
+});
+
+it('says where the site and each agent stand', function (): void {
+    global $wpdb, $wp_rest_server;
+
+    remove_all_actions('rest_api_init');
+    $wp_rest_server = null;
+    (new LedgerSchema($wpdb))->install();
+    $agents = new AgentRegistry;
+    $agents->add((new AgentBuilder($this->agent))->instructions('Secret instructions.')->uses('it/write'));
+    $switch = new WpdbKillSwitch($wpdb);
+    (new RestApi($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WpdbApprovalStore($wpdb), new WpdbChangesetStore($wpdb), budgets: new WpdbBudgetLedger($wpdb, Money::of(5)), killSwitch: $switch))->register();
+    rest_get_server();
+    ($this->as)('adi_view');
+    $since = gmdate('Y-m-d\\TH:i:s\\Z', time() - 60);
+    $status = fn (): array => ($this->get)('/status', ['since' => $since])->get_data();
+    $pending = (new WpdbApprovalStore($wpdb))->pendingCount();
+    $agent = ($this->get)("/agents/{$this->agent}")->get_data();
+
+    expect($pending)->toBeGreaterThanOrEqual(1)
+        ->and($status()['pending_approvals'])->toBe($pending)
+        ->and($status()['runs']['awaiting_approval'])->toBeGreaterThanOrEqual(1)
+        ->and($status()['month']['cap_micros'])->toBe(5_000_000)
+        ->and(wp_json_encode($status()))->not->toContain(SECRET)
+        ->and($agent['origin'])->toBe('code')
+        ->and($agent['stopped'])->toBeFalse()
+        ->and($agent['last_run']['id'])->toBe($this->run)
+        ->and($agent['month']['spent_micros'])->toBe(0);
+
+    try {
+        $switch->stop($this->agent);
+        expect(($this->get)("/agents/{$this->agent}")->get_data()['stopped'])->toBeTrue()
+            ->and($status()['stopped'])->toBeFalse();
+        $switch->stop();
+        expect($status()['stopped'])->toBeTrue();
+    } finally {
+        $switch->resume();
+        $switch->resume($this->agent);
+    }
+
+    ($this->as)();
+    expect(($this->get)('/status', ['since' => $since])->get_status())->toBe(403);
 });
