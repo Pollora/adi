@@ -214,7 +214,7 @@ final readonly class RestApi
         } catch (Throwable $error) {
             error_log(sprintf('adi: agent "%s" cannot be read (%s)', $id, $error::class));
 
-            return ['id' => $id, 'valid' => false];
+            return ['id' => $id, 'valid' => false] + $this->repairable($id);
         }
 
         $declared = $this->agents->declared($id);
@@ -438,6 +438,28 @@ final readonly class RestApi
             'run_micros' => $agent->budget->perRun?->micros,
             'month_micros' => $agent->budget->perMonth?->micros,
             'approval' => $agent->policy->approval->value,
+        ];
+    }
+
+    /**
+     * An agent the code declares right, broken by the settings saved for it: what an
+     * admin needs to give it back to the code.
+     *
+     * @return array<string, mixed>
+     */
+    private function repairable(string $id): array
+    {
+        try {
+            $declared = $this->agents->declared($id);
+        } catch (Throwable) {
+            return [];
+        }
+
+        return [
+            'label' => $declared->label,
+            'settings_unreadable' => true,
+            'editable' => array_map(static fn (AdminField $field): string => $field->value, $declared->adminEditable),
+            'declared' => $this->settingsOf($declared),
         ];
     }
 }

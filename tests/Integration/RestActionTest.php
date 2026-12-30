@@ -15,6 +15,7 @@ use Pollora\Adi\Application\StartRun;
 use Pollora\Adi\Application\UndoRun;
 use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Agent\AdminField;
+use Pollora\Adi\Domain\Agent\ApprovalRequirement;
 use Pollora\Adi\Domain\Agent\Trigger;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
@@ -420,7 +421,8 @@ it('lets the admin change what the code opened, and switches an agent off', func
     $route = "/agents/{$this->agent}/settings";
     ($this->as)('adi_manage_agents', 'adi_run_tasks');
 
-    expect(($this->post_to)($route, ['approval' => 'writes'])->get_status())->toBe(400)
+    // Refused because the field is locked, not because the value is unknown.
+    expect(($this->post_to)($route, ['approval' => ApprovalRequirement::Writes->value])->get_data()['code'])->toBe('adi_setting_refused')
         ->and(($this->post_to)($route, ['budget' => ['month_micros' => 1]])->get_status())->toBe(403)
         ->and(($this->post_to)($route, ['schedule' => 'never-ever'])->get_status())->toBe(400)
         ->and(($this->post_to)($route, ['enabled' => false])->get_status())->toBe(200)
@@ -444,6 +446,16 @@ it('keeps a budget as it was saved, and refuses settings it cannot read', functi
     $wpdb->update($wpdb->options, ['option_value' => '{"enabled":"no"}'], ['option_name' => WpdbSettingsStore::PREFIX.$this->agent]);
 
     expect(fn () => $this->settings->of($this->agent))->toThrow(InvalidAgentDefinitionException::class);
+
+    remove_all_actions('rest_api_init');
+    $GLOBALS['wp_rest_server'] = null;
+    (new RestApi($this->agents, $this->runs, $this->journal, $this->approvals, $this->changesets))->register();
+    ($this->as)('adi_view');
+    $broken = rest_do_request(new WP_REST_Request('GET', "/adi/v1/agents/{$this->agent}"))->get_data();
+
+    expect($broken['valid'])->toBeFalse()
+        ->and($broken['settings_unreadable'])->toBeTrue()
+        ->and($broken['editable'])->toBe(['enabled', 'budget']);
 });
 
 it('approves arguments a person changed, once checked, keeping what was asked', function (): void {

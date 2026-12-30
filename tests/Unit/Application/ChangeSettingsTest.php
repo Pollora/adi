@@ -92,6 +92,7 @@ it('starts nothing on an agent switched off', function (): void {
 
     expect($this->agents->isEnabled('open'))->toBeFalse()
         ->and(($this->names)('open'))->toBe([])
+        ->and(array_column($this->agents->get('open')->triggers, 'name'))->toBe(['save_post', 'daily'])
         ->and(fn () => $start->start('open', Trigger::manual()))->toThrow(AgentStoppedException::class);
 
     $this->change->change('open', ['enabled' => null], 1);

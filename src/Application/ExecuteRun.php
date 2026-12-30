@@ -589,7 +589,7 @@ final readonly class ExecuteRun
             $result = match (true) {
                 ! $call->readable => ToolResult::failure($call, 'The arguments of this call could not be read.'),
                 ! $tool instanceof ToolDefinition => ToolResult::failure($call, 'This ability is not available to this agent.'),
-                $this->simulates($run, $agent) && $tool->effect !== ToolEffect::Reads => $this->simulated($run, $call->at($position, $index)),
+                $this->simulates($run, $agent) && $tool->effect !== ToolEffect::Reads => $this->simulated($run, $made->at($position, $index)),
                 // Checked again where it runs: an earlier call of the same answer may have made it possible to publish.
                 $approval?->allows($call) !== true && $this->publishes($run, $tool, $call->at($position, $index)) => ToolResult::failure($call, 'This call publishes, which a person approves first. It was not run: make it again to ask them.'),
                 default => $this->tools->execute($made->at($position, $index), $run),
