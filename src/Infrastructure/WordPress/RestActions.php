@@ -17,6 +17,7 @@ use Pollora\Adi\Domain\Change\Unrestored;
 use Pollora\Adi\Domain\Exception\AgentStoppedException;
 use Pollora\Adi\Domain\Exception\ApprovalException;
 use Pollora\Adi\Domain\Exception\ChangesetException;
+use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
 use Pollora\Adi\Domain\Exception\InvalidRunInputException;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\RunStore;
@@ -117,6 +118,9 @@ final readonly class RestActions
             $run = ($this->start)()->start($agent, Trigger::manual(), (array) $request['inputs'], $user, '', $occurrence, (bool) $request['dry_run']);
         } catch (AgentStoppedException $error) {
             return new WP_Error('adi_agent_stopped', $error->getMessage(), ['status' => 409]);
+        } catch (InvalidAgentDefinitionException) {
+            // Its message may name a class or a file: GET /agents shows it as invalid.
+            return new WP_Error('adi_agent_invalid', 'This agent is declared wrong: it cannot be given a task.', ['status' => 409]);
         } catch (InvalidRunInputException $error) {
             return new WP_Error('adi_invalid_inputs', $error->getMessage(), ['status' => 400]);
         }

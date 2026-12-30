@@ -60,6 +60,10 @@ beforeEach(function (): void {
     {
         public function dispatch(string $runId): void {}
     };
+    // Declared wrong: no instructions.
+    $agents->add((new AgentBuilder('broken-'.$suffix))->instructions('')->uses($ability));
+    $this->broken = 'broken-'.$suffix;
+    $this->changesets = $changesets;
     $this->runs = $runs;
     $this->approvals = $approvals;
     $this->wire = function (bool $fourEyes = false, bool $passwords = false) use ($agents, $runs, $journal, $approvals, $changesets, $killSwitch, $gateway, $dispatcher, $account): void {
@@ -152,7 +156,10 @@ beforeEach(function (): void {
             }
         }
 
+        $proposed = (new RunSchema($wpdb))->changesets();
+
         expect(($this->title)())->toBe('New')
+            ->and((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i c INNER JOIN %i r ON r.id = c.run_id WHERE r.agent_id = %s AND c.status = %s', $proposed, (new RunSchema($wpdb))->runs(), $this->agent, 'pending')))->toBe(1)
             ->and((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE agent_id = %s', (new RunSchema($wpdb))->runs(), $this->agent)))->toBe(4);
     };
 });
@@ -230,7 +237,21 @@ it('gives a task in the name of the signed in person, whatever the request says'
         ->and(($this->post_to)('/tasks', ['agent' => $this->agent])->get_status())->toBe(201)
         ->and(($this->post_to)('/tasks', ['agent' => 'nobody'])->get_status())->toBe(404)
         ->and(($this->post_to)('/tasks', ['agent' => 'Not An Id'])->get_status())->toBe(400)
-        ->and(($this->post_to)('/tasks', [])->get_status())->toBe(400);
+        ->and(($this->post_to)('/tasks', [])->get_status())->toBe(400)
+        ->and(($this->post_to)('/tasks', ['agent' => $this->broken])->get_data()['code'])->toBe('adi_agent_invalid');
+});
+
+it('applies what a dry run proposed', function (): void {
+    ($this->as)('adi_approve');
+    $proposed = ($this->ran)(true);
+
+    expect(($this->title)())->toBe('Old');
+
+    $response = ($this->post_to)("/runs/{$proposed}/apply");
+
+    expect($response->get_status())->toBe(200)
+        ->and($response->get_data())->toBe(['applied' => 1, 'calls' => 1, 'complete' => true, 'error' => null])
+        ->and(($this->title)())->toBe('New');
 });
 
 it('leaves decisions to a person in their browser, unless the site says otherwise', function (): void {

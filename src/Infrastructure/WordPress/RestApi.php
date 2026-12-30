@@ -140,8 +140,10 @@ final readonly class RestApi
         $status = $request['status'] === null ? null : RunStatus::from((string) $request['status']);
         $perPage = (int) $request['per_page'];
         $total = $this->runs->count($agent, $status);
+        $approver = $this->account->may(get_current_user_id(), Capability::Approve);
         $response = new WP_REST_Response(array_map(
-            $this->describeRun(...),
+            // A reason is content, like the inputs: it may quote what the run was given.
+            fn (Run $run): array => $this->describeRun($run) + ($approver ? ['reason' => $run->reason] : []),
             $this->runs->page($agent, $status, $perPage, ((int) $request['page'] - 1) * $perPage),
         ));
         $response->header('X-WP-Total', (string) $total);
@@ -169,7 +171,7 @@ final readonly class RestApi
         }, $this->journal->of($run->id));
 
         return new WP_REST_Response($this->describeRun($run)
-            + ($approver ? ['inputs' => (object) $run->inputs] : [])
+            + ($approver ? ['inputs' => (object) $run->inputs, 'reason' => $run->reason] : [])
             + ['events' => $events]);
     }
 
@@ -189,7 +191,6 @@ final readonly class RestApi
             'steps' => $run->steps,
             'queued_at' => $run->queuedAt->format(DATE_ATOM),
             'changed_at' => $run->changedAt->format(DATE_ATOM),
-            'reason' => $run->reason,
         ];
     }
 

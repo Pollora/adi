@@ -47,7 +47,7 @@ beforeEach(function (): void {
     $run = Run::queue(wp_generate_uuid4(), $this->agent, Trigger::manual(), IdempotencyKey::for($this->agent, Trigger::manual()), new DateTimeImmutable, ['note' => SECRET], 1);
     $runs->add($run);
     $running = $runs->update($run->become(RunStatus::Running, new DateTimeImmutable));
-    $runs->update($running->become(RunStatus::AwaitingApproval, new DateTimeImmutable));
+    $runs->update($running->become(RunStatus::AwaitingApproval, new DateTimeImmutable, SECRET));
     $call = new ToolCall('1', 'it/write', ['value' => SECRET], position: 1, index: 0);
     $journal->record(new RunEvent($run->id, RunEventType::ToolStarted, new DateTimeImmutable, ['ability' => 'it/write', 'arguments' => ['value' => SECRET]]));
     $approvals->request(Approval::of($run->id, 1, 0, $call, new DateTimeImmutable));
@@ -157,6 +157,8 @@ it('keeps what a run holds for those who approve', function (): void {
     ($this->as)('adi_view', 'adi_approve');
 
     expect(($this->get)("/runs/{$this->run}")->get_data()['inputs']->note)->toBe(SECRET)
+        ->and(($this->get)("/runs/{$this->run}")->get_data()['reason'])->toBe(SECRET)
+        ->and(($this->get)('/runs', ['agent' => $this->agent])->get_data()[0]['reason'])->toBe(SECRET)
         ->and(($this->get)("/runs/{$this->run}/changes")->get_data()[0]['before'])->toBe(['post_title' => SECRET])
         ->and(array_column(($this->get)('/approvals', ['per_page' => 100])->get_data(), 'run'))->toContain($this->run);
 });

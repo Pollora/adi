@@ -319,11 +319,11 @@ $fourEyes = false; // give the same answer to both use cases below
 | `POST /approvals/{id}/approve`, `POST /approvals/{id}/refuse` (`comment`) | `adi_approve` |
 | `POST /runs/{id}/apply`, `POST /runs/{id}/undo` | `adi_approve` |
 
-The users of agents are refused everywhere, whatever their role. Without `adi_approve`, a run shows no inputs, and its events no arguments, results or reasons.
+The users of agents are refused everywhere, whatever their role. Without `adi_approve`, a run shows no inputs and no reason, and its events no arguments, results or reasons.
 
-A task is given in the name of the signed in person, whose rights bound the run. Sent twice with the same `key`, it starts once.
+A task is given in the name of the signed in person, whose rights bound the run. The same task sent twice with the same `key` starts once.
 
-Approving, refusing, applying and undoing are for a person signed in to the site: a request authenticated by an application password, which an assistant may hold, is refused. `applicationPasswordsMayDecide: true` allows it. Access tokens of `pollora/oauth-server` do not reach these routes.
+Approving, refusing, applying and undoing are for a person signed in to the site: a request authenticated by an application password, which an assistant may hold, is refused. `applicationPasswordsMayDecide: true` allows it. By default, access tokens of `pollora/oauth-server` do not reach these routes: it holds them to the routes they were issued for (use 0.2.1 or later).
 
 ## Testing agents
 
