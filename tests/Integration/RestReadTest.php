@@ -204,3 +204,36 @@ it('says nothing of the database when it fails', function (): void {
     expect($response->get_status())->toBe(500)
         ->and(wp_json_encode($response->get_data()))->not->toContain('nowhere');
 });
+
+it('searches runs by date and by what they changed', function (): void {
+    ($this->as)('adi_view', 'adi_approve');
+    $found = fn (array $query): array => array_column(($this->get)('/runs', ['agent' => $this->agent] + $query)->get_data(), 'id');
+
+    expect($found(['from' => gmdate('Y-m-d\TH:i:s\Z', time() - 60), 'to' => gmdate('Y-m-d\TH:i:s\Z', time() + 60)]))->toBe([$this->run])
+        ->and($found(['from' => gmdate('Y-m-d\TH:i:s\Z', time() + 60)]))->toBe([])
+        ->and($found(['to' => gmdate('Y-m-d\TH:i:s\Z', time() - 60)]))->toBe([])
+        ->and($found(['object_type' => 'post', 'object_id' => '1']))->toBe([$this->run])
+        ->and($found(['object_type' => 'post', 'object_id' => '2']))->toBe([])
+        ->and($found(['object_type' => 'term']))->toBe([])
+        ->and(($this->get)('/runs', ['object_id' => '1'])->get_status())->toBe(400);
+});
+
+it('lets only an approver search by what runs changed', function (): void {
+    ($this->as)('adi_view');
+
+    expect(($this->get)('/runs', ['object_type' => 'post'])->get_status())->toBe(403);
+});
+
+it('never sends what a run was given on a site that redacts', function (): void {
+    global $wpdb, $wp_rest_server;
+
+    remove_all_actions('rest_api_init');
+    $wp_rest_server = null;
+    $agents = new AgentRegistry;
+    $agents->add((new AgentBuilder($this->agent))->instructions('Secret instructions.'));
+    (new RestApi($agents, new WpdbRunStore($wpdb), new WpdbRunJournal($wpdb), new WpdbApprovalStore($wpdb), new WpdbChangesetStore($wpdb), redacted: true))->register();
+    rest_get_server();
+    ($this->as)('adi_view', 'adi_approve');
+
+    expect(($this->get)("/runs/{$this->run}")->get_data())->not->toHaveKey('inputs');
+});

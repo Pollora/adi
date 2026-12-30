@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Pollora\Adi\Infrastructure\WordPress;
 
 use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Access\Capability;
 use Pollora\Adi\Domain\Agent\Trigger;
@@ -13,10 +15,11 @@ use Pollora\Adi\Domain\Change\RecordedChange;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\ChangesetStore;
 use Pollora\Adi\Domain\Port\RunJournal;
-use Pollora\Adi\Domain\Port\RunReader;
+use Pollora\Adi\Domain\Port\RunSearch;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunEvent;
+use Pollora\Adi\Domain\Run\RunFilter;
 use Pollora\Adi\Domain\Run\RunStatus;
 use Throwable;
 use WP_Error;
@@ -39,17 +42,21 @@ final readonly class RestApi
 
     public function __construct(
         private AgentRegistry $agents,
-        private RunStore&RunReader $runs,
+        private RunStore&RunSearch $runs,
         private RunJournal $journal,
         private ApprovalStore $approvals,
         private ChangesetStore $changesets,
         private AgentAccount $account = new AgentAccount,
+        private bool $redacted = false,
     ) {
         $this->route = new RestRoute($account);
     }
 
     /**
      * Call once when your code boots.
+     *
+     * Give `$redacted` what the retention says: what a run was given is then never sent,
+     * even before the purge erased it.
      */
     public function register(): void
     {
@@ -63,6 +70,11 @@ final readonly class RestApi
         $this->read('/runs', Capability::View, $this->runs(...), $this->paging() + [
             'agent' => ['type' => 'string', 'maxLength' => 191],
             'status' => ['type' => 'string', 'enum' => array_column(RunStatus::cases(), 'value')],
+            'from' => ['type' => 'string', 'format' => 'date-time'],
+            'to' => ['type' => 'string', 'format' => 'date-time'],
+            // What a run changed is content: searching by it takes adi_approve.
+            'object_type' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 64],
+            'object_id' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 191],
         ]);
         $this->read('/runs/'.RestRoute::UUID, Capability::View, $this->run(...));
         $this->read('/runs/'.RestRoute::UUID.'/changes', Capability::Approve, $this->changes(...));
@@ -134,17 +146,29 @@ final readonly class RestApi
     /**
      * @param  WP_REST_Request<array<string, mixed>>  $request
      */
-    private function runs(WP_REST_Request $request): WP_REST_Response
+    private function runs(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
-        $agent = $request['agent'] === null ? null : (string) $request['agent'];
-        $status = $request['status'] === null ? null : RunStatus::from((string) $request['status']);
-        $perPage = (int) $request['per_page'];
-        $total = $this->runs->count($agent, $status);
+        $text = static fn (string $name): ?string => $request[$name] === null ? null : (string) $request[$name];
+        $moment = static fn (string $name): ?DateTimeImmutable => $text($name) === null ? null : new DateTimeImmutable($text($name), new DateTimeZone('UTC'));
         $approver = $this->account->may(get_current_user_id(), Capability::Approve);
+        $type = $text('object_type');
+
+        if ($type === null && $text('object_id') !== null) {
+            return new WP_Error('adi_object_type_missing', 'Name the type of the object with its id.', ['status' => 400]);
+        }
+
+        if ($type !== null && ! $approver) {
+            return new WP_Error('adi_forbidden', 'You are not allowed to search runs by what they changed.', ['status' => 403]);
+        }
+
+        $status = $text('status') === null ? null : RunStatus::from((string) $text('status'));
+        $filter = new RunFilter($text('agent'), $status, $moment('from'), $moment('to'), $type, $text('object_id'));
+        $perPage = (int) $request['per_page'];
+        $total = $this->runs->total($filter);
         $response = new WP_REST_Response(array_map(
             // A reason is content, like the inputs: it may quote what the run was given.
             fn (Run $run): array => $this->describeRun($run) + ($approver ? ['reason' => $run->reason] : []),
-            $this->runs->page($agent, $status, $perPage, ((int) $request['page'] - 1) * $perPage),
+            $this->runs->matching($filter, $perPage, ((int) $request['page'] - 1) * $perPage),
         ));
         $response->header('X-WP-Total', (string) $total);
         $response->header('X-WP-TotalPages', (string) (int) ceil($total / $perPage));
@@ -171,7 +195,7 @@ final readonly class RestApi
         }, $this->journal->of($run->id));
 
         return new WP_REST_Response($this->describeRun($run)
-            + ($approver ? ['inputs' => (object) $run->inputs, 'reason' => $run->reason] : [])
+            + ($approver ? ['reason' => $run->reason] + ($this->redacted ? [] : ['inputs' => (object) $run->inputs]) : [])
             + ['events' => $events]);
     }
 
