@@ -186,11 +186,22 @@ it('books what it set aside for an answer stopped at a token limit, and asks no 
     $run = ($this->execute)();
 
     expect($run->status)->toBe(RunStatus::Failed)
-        ->and($run->reason)->toContain('output limit')
+        ->and($run->reason)->toContain('token limit')
         ->and($this->doubles->requests)->toHaveCount(1)
         ->and($run->cost->micros)->toBeGreaterThan(0)
         ->and($this->doubles->spent)->toEqual($run->cost)
         ->and($this->doubles->reservations)->toBe(['reservation-0' => true]);
+});
+
+it('keeps the trace of an answer stopped at a token limit that the ledger could not book', function (): void {
+    ($this->agent)();
+    $this->doubles->debitFails = BudgetLedgerException::writeFailed('Lock wait timeout');
+    $this->doubles->answers = [ModelCallException::cutShort(new ModelRef('one', 'first'), 'token limit')];
+    $run = ($this->execute)();
+
+    expect($run->status)->toBe(RunStatus::Failed)
+        ->and($this->doubles->journalled(RunEventType::ModelCalled))->toBe(['first'])
+        ->and($this->doubles->reservations)->toBe(['reservation-0' => false]);
 });
 
 it('skips a model with no price', function (): void {

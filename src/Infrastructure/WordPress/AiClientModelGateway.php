@@ -171,8 +171,8 @@ final class AiClientModelGateway implements ModelGateway
         }
 
         foreach (['items', 'additionalProperties'] as $keyword) {
-            if (is_array($schema[$keyword] ?? null) && ! array_is_list($schema[$keyword])) {
-                $schema[$keyword] = $this->objects($schema[$keyword]);
+            if (($schema[$keyword] ?? null) === [] || (is_array($schema[$keyword] ?? null) && ! array_is_list($schema[$keyword]))) {
+                $schema[$keyword] = $this->subschema($schema[$keyword]);
             }
         }
 
@@ -323,7 +323,8 @@ final class AiClientModelGateway implements ModelGateway
         $status = is_array($data) ? (int) ($data['status'] ?? 0) : 0;
         $detail = sprintf('%s (%s %d)', $this->detail($error->get_error_message()), $code, $status);
 
-        // Core answers a stop at a token limit with an error, not with the answer.
+        // Some providers, Anthropic's among them, throw on a token limit rather than
+        // return what they have: core then gives an error.
         if ($code === self::STOPPED_AT_LIMIT) {
             return ModelCallException::cutShort($model, $detail);
         }

@@ -207,6 +207,7 @@ it('declares an empty object of a schema as an object, not as a list', function 
             'properties' => [
                 'filter' => ['type' => 'object', 'properties' => []],
                 'any' => [],
+                'bag' => ['type' => 'array', 'items' => [], 'additionalProperties' => []],
                 'rows' => ['type' => 'array', 'items' => ['anyOf' => [['type' => 'object', 'properties' => []]]]],
             ],
         ]), new ToolDefinition('site/ping', 'Ping.', ['type' => 'object', 'properties' => []])],
@@ -214,7 +215,7 @@ it('declares an empty object of a schema as an object, not as a list', function 
     [$list, $ping] = $this->prompt->calls['using_function_declarations'];
 
     expect(json_encode($list->getParameters()['properties']))
-        ->toBe('{"filter":{"type":"object","properties":{}},"any":{},"rows":{"type":"array","items":{"anyOf":[{"type":"object","properties":{}}]}}}')
+        ->toBe('{"filter":{"type":"object","properties":{}},"any":{},"bag":{"type":"array","items":{},"additionalProperties":{}},"rows":{"type":"array","items":{"anyOf":[{"type":"object","properties":{}}]}}}')
         ->and(json_encode($ping->getParameters()['properties']))->toBe('{}');
 });
 
