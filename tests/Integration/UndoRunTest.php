@@ -16,6 +16,7 @@ use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
 use Pollora\Adi\Infrastructure\WordPress\Capabilities;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpdbChangesetStore;
+use Pollora\Adi\Infrastructure\WordPress\WpdbRunContent;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunStore;
 
 require_once __DIR__.'/run.php';
@@ -177,6 +178,29 @@ it('carries on an undo whose process died', function (): void {
             ->and($reversal->restored)->toBe(1)
             ->and(($written->read)('post_title'))->toBe('Old')
             ->and(($written->statuses)())->toBe([ChangeStatus::Undone, ChangeStatus::Undone]);
+    } finally {
+        wp_delete_post($written->post, true);
+    }
+});
+
+it('writes and removes nothing once a purge erased what was there before', function (): void {
+    global $wpdb;
+
+    $written = writtenRun([['post_title', 'New'], ['post_excerpt', 'After']]);
+
+    try {
+        $content = new WpdbRunContent($wpdb);
+
+        while ($content->eraseChanges(new DateTimeImmutable('+1 minute'), 200)) {
+        }
+
+        $reversal = undoRun()->undo($written->run->id, $written->person);
+
+        expect($reversal->restored)->toBe(0)
+            ->and($reversal->unrestored)->toHaveCount(2)
+            ->and(($written->read)('post_title'))->toBe('New')
+            ->and(($written->read)('post_excerpt'))->toBe('After')
+            ->and(($written->read)('post_status'))->toBe('draft');
     } finally {
         wp_delete_post($written->post, true);
     }

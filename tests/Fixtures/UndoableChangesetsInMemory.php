@@ -33,6 +33,9 @@ final class UndoableChangesetsInMemory implements ChangeReversal, UndoableChange
 
     public bool $restorable = true;
 
+    /** An object whose restores say they worked and change nothing. */
+    public ?string $ignores = null;
+
     /** Says why a restore fails; null when it works. Called after nothing was written. */
     public ?Closure $failing = null;
 
@@ -101,6 +104,10 @@ final class UndoableChangesetsInMemory implements ChangeReversal, UndoableChange
         }
 
         $this->restores[] = $key;
+
+        if ($this->ignores === $key) {
+            return null;
+        }
 
         if ($what->before !== null) {
             $this->objects[$key] = array_replace($this->objects[$key] ?? [], $what->before);

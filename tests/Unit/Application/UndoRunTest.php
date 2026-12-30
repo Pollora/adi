@@ -121,24 +121,41 @@ it('reports a write whose outcome nobody knows', function (): void {
         ->and($this->site->restores)->toBe([]);
 });
 
-it('carries on an undo that stopped part way', function (): void {
-    $first = $this->site->wrote('post', '7', ['title' => 'Old'], ['title' => 'New']);
-    $second = $this->site->wrote('post', '8', null, ['title' => 'Made', 'post_status' => 'draft']);
-    $this->site->failing = static fn ($change): ?string => $change->change->objectId === '7' ? 'The database is away.' : null;
+it('leaves an object a restore failed on, restores the others, and tries it again', function (): void {
+    $older = $this->site->wrote('post', '7', ['title' => 'Old'], ['title' => 'New']);
+    $newer = $this->site->wrote('post', '7', ['title' => 'New'], ['title' => 'Newer']);
+    $other = $this->site->wrote('post', '8', ['title' => 'Old'], ['title' => 'New']);
+    $refused = $this->site->wrote('term', '3', null, ['name' => 'Made']);
+    $this->site->failing = static fn ($change): ?string => in_array($change->change->objectId, ['7', '3'], true) ? 'Refused.' : null;
     ($this->end)();
 
-    $stopped = ($this->undo)();
+    $first = ($this->undo)();
 
-    expect($stopped->error)->toBe('The database is away.')
-        ->and($stopped->restored)->toBe(1)
-        ->and($this->site->status($first))->toBe(ChangeStatus::Undoing)
-        ->and($this->site->status($second))->toBe(ChangeStatus::Undone);
+    expect($first->restored)->toBe(1)
+        ->and(($this->whys)($first->unrestored))->toBe(['3: Refused.', '7: Refused.', '7: A later change of it could not be undone.'])
+        ->and($this->site->status($refused))->toBe(ChangeStatus::Undoing)
+        ->and($this->site->status($newer))->toBe(ChangeStatus::Undoing)
+        ->and($this->site->status($older))->toBe(ChangeStatus::Applied)
+        ->and($this->site->status($other))->toBe(ChangeStatus::Undone);
 
     $this->site->failing = null;
 
     expect(($this->undo)()->complete())->toBeTrue()
-        ->and($this->site->restores)->toBe(['post#8', 'post#7'])
-        ->and($this->site->objects['post#7'])->toBe(['title' => 'Old']);
+        ->and($this->site->objects)->toBe(['post#7' => ['title' => 'Old'], 'post#8' => ['title' => 'Old']]);
+});
+
+it('says so when what it wrote does not read as before', function (): void {
+    $older = $this->site->wrote('post', '7', ['title' => 'Old'], ['title' => 'New']);
+    $newer = $this->site->wrote('post', '7', ['title' => 'New'], ['title' => 'Newer']);
+    $this->site->ignores = 'post#7';
+    ($this->end)();
+
+    $reversal = ($this->undo)();
+
+    expect($reversal->complete())->toBeFalse()
+        ->and(($this->whys)($reversal->unrestored))->toBe(['7: It was written back, and does not read as before.', '7: A later change of it could not be undone.'])
+        ->and($this->site->status($newer))->toBe(ChangeStatus::Undone)
+        ->and($this->site->status($older))->toBe(ChangeStatus::Applied);
 });
 
 it('does not take back twice a change restored before the process died', function (): void {
@@ -157,7 +174,7 @@ it('does not take back twice a change restored before the process died', functio
         ->and($this->site->status($creation))->toBe(ChangeStatus::Undone);
 });
 
-it('stops when someone writes while the newer changes are restored', function (): void {
+it('leaves what someone writes while the newer changes are restored', function (): void {
     $this->site->wrote('post', '7', ['title' => 'Old'], ['title' => 'New']);
     $this->site->wrote('post', '8', ['title' => 'Old'], ['title' => 'New']);
     $this->site->after = function (): void {
@@ -168,7 +185,7 @@ it('stops when someone writes while the newer changes are restored', function ()
     $reversal = ($this->undo)();
 
     expect($reversal->restored)->toBe(1)
-        ->and($reversal->conflicts)->toHaveCount(1)
+        ->and(($this->whys)($reversal->unrestored))->toBe(['7: It changed while the run was being undone.'])
         ->and($this->site->objects['post#7']['title'])->toBe('Edited meanwhile');
 });
 

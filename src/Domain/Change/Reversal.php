@@ -11,16 +11,14 @@ final readonly class Reversal
 {
     /**
      * @param  int  $restored  Changes written back.
-     * @param  list<Unrestored>  $unrestored  What the undo leaves as it is, because it cannot be put back.
+     * @param  list<Unrestored>  $unrestored  What could not be put back, or does not read as before once written.
      * @param  list<Unrestored>  $conflicts  What changed since the run. When there is one before the
      *                                       first write, nothing is written.
-     * @param  string|null  $error  Why it stopped part way; undoing again carries on from there.
      */
     public function __construct(
         public int $restored,
         public array $unrestored = [],
         public array $conflicts = [],
-        public ?string $error = null,
     ) {}
 
     /**
@@ -28,6 +26,6 @@ final readonly class Reversal
      */
     public function complete(): bool
     {
-        return $this->unrestored === [] && $this->conflicts === [] && $this->error === null;
+        return $this->unrestored === [] && $this->conflicts === [];
     }
 }

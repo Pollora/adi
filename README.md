@@ -264,16 +264,16 @@ use Pollora\Adi\Infrastructure\WordPress\WpChangeReversal;
 
 $undo = new UndoRun($runs, $journal, $changesets, new WpChangeReversal, new AgentAccount);
 
-$reversal = $undo->undo($runId, get_current_user_id()); // restored, unrestored, conflicts, error
+$reversal = $undo->undo($runId, get_current_user_id()); // restored, unrestored, conflicts
 ```
 
 It needs a person with `adi_approve` and a run that is over. Changes are put back newest first, through their abilities, as the user of the agent. The HTML filters are off while it writes, so what goes back is what the site held. The kill switch and the removal of an agent do not stop an undo.
 
 Nothing is written over someone else's work. Each object is read first: when a field the run touched no longer holds what the run left there, the whole undo is refused and `conflicts` lists every such change. Only those fields are compared.
 
-What cannot be put back is listed in `unrestored`, with the reason, and the rest is restored: a permanent deletion, a write whose ability could not tell what it changed, an object removed since, or values erased by the retention. A post the run created goes to the bin.
+What cannot be put back is listed in `unrestored`, with the reason, and the rest is restored: a permanent deletion, a write whose ability could not tell what it changed, an object removed since, values erased by the retention, or a restore the ability refuses, such as removing a menu someone added items to. A post the run created goes to the bin.
 
-An undo that stops part way, on an `error` or a dead process, is asked again and carries on. Applying and undoing a run never happen at the same time. WordPress hooks fire on restore as on any write, so what they did the first time, such as sending a message, is not taken back.
+An undo that stops part way, on a refusal or a dead process, is asked again and carries on. Undoing also discards what the run proposed and nobody applied. Applying and undoing a run never happen at the same time. WordPress hooks fire on restore as on any write, so what they did the first time, such as sending a message, is not taken back.
 
 ## Rights
 

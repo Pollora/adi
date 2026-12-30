@@ -84,7 +84,11 @@ final readonly class WpChangeReversal implements ChangeReversal
             return 'The ability stopped on an error.';
         }
 
-        return $result instanceof WP_Error ? $result->get_error_message() : null;
+        return match (true) {
+            $result instanceof WP_Error => $result->get_error_message(),
+            $result === false => 'The ability reported a failure.',
+            default => null,
+        };
     }
 
     private function ability(RecordedChange $change): ?WP_Ability

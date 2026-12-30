@@ -28,7 +28,10 @@ use Pollora\Adi\Domain\Run\RunEventType;
  * Nothing is written over somebody else's work: an object is restored only when the
  * fields the run touched still hold what the run left there. Every change is looked
  * at before the first is restored, and one that moved since refuses the whole undo.
- * What cannot be put back is reported, and the rest is restored.
+ * What cannot be put back is reported, and the rest is restored. A restore that
+ * fails keeps the older changes of its object as they are.
+ *
+ * Undoing also discards what the run proposed and nobody applied.
  *
  * Neither the kill switch nor the removal of an agent stops an undo: that is when
  * it is needed. Give the id of the user who is asking, never one they sent.
@@ -101,26 +104,68 @@ final readonly class UndoRun
         $this->discardProposals($run->id);
         $restored = 0;
 
+        /** @var array<string, true> $stuck Objects a restore failed on: what came before stays too. */
+        $stuck = [];
+
         foreach ($steps as [$change, $expected, $write]) {
-            if ($write) {
-                // Read again: someone may have written while the newer changes were restored.
-                if (! $this->same($this->reversal->current($run, $change, $this->fields($change)), $expected)) {
-                    return new Reversal($restored, $unrestored, [$this->unrestored($change, 'It changed while the run was being undone.')]);
-                }
+            $object = $change->change?->type."\0".$change->change?->objectId;
 
-                $this->changesets->undoing($change->id);
+            if (isset($stuck[$object])) {
+                $unrestored[] = $this->unrestored($change, 'A later change of it could not be undone.');
 
-                if (($error = $this->reversal->restore($run, $change)) !== null) {
-                    return new Reversal($restored, $unrestored, error: $error);
-                }
+                continue;
+            }
 
-                $restored++;
+            if (! $write) {
+                $this->changesets->undone($change->id);
+
+                continue;
+            }
+
+            // Read again: someone may have written while the newer changes were restored.
+            if (! $this->same($this->reversal->current($run, $change, $this->fields($change)), $expected)) {
+                $unrestored[] = $this->unrestored($change, 'It changed while the run was being undone.');
+                $stuck[$object] = true;
+
+                continue;
+            }
+
+            $this->changesets->undoing($change->id);
+
+            // Left as undoing: asked again, the restore is tried again.
+            if (($error = $this->reversal->restore($run, $change)) !== null) {
+                $unrestored[] = $this->unrestored($change, $error);
+                $stuck[$object] = true;
+
+                continue;
             }
 
             $this->changesets->undone($change->id);
+            $restored++;
+
+            if (! $this->reverted($change, $this->reversal->current($run, $change, $this->fields($change)))) {
+                $unrestored[] = $this->unrestored($change, 'It was written back, and does not read as before.');
+                $stuck[$object] = true;
+            }
         }
 
         return new Reversal($restored, $unrestored);
+    }
+
+    /**
+     * Whether an object reads as it did before a change.
+     *
+     * @param  array<array-key, mixed>|null  $current
+     */
+    private function reverted(RecordedChange $change, ?array $current): bool
+    {
+        $before = $change->change?->before;
+
+        if ($before === null) {
+            return $current === null || ($current['post_status'] ?? null) === 'trash';
+        }
+
+        return $this->same($current, array_intersect_key($before, array_flip($this->fields($change))));
     }
 
     /**
