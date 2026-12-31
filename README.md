@@ -264,6 +264,12 @@ A stopped agent refuses new runs, the runs waiting for a worker or an approval a
 
 `ConfiguredModelRouter` gives each tier its models, and sends personal data only to the providers listed for it. A run stops at its limit of steps, time or context, or when its budget has no room. When one call of an answer needs approval, none of them runs and the run waits (see below). A dry run executes only the abilities that read. An agent with `#[Output(SeoReport::class)]` completes only when its answer is JSON with exactly the public properties of that class: strings, numbers, booleans, backed enums, objects, and arrays whose items are named by `#[ListOf(...)]`. adi checks the answer itself, whatever the provider does with the schema; no real provider has been tried yet. Agents declaring another security mode are refused. The `vision` and `minContextTokens` of a profile are not taken into account yet, and every `OnExceed` mode stops like `Stop`.
 
+### Links
+
+What a model writes, in its answer and in the arguments of its calls, loses the external links it was not given: a link carries data out as soon as something follows it. A link stays when it goes to an allowed domain, or when the run read it, character for character, in its instructions, its inputs or a tool result. Anything else becomes `#link-removed`, and a text that writes a link so as to hide where it goes is removed whole.
+
+`ExecuteRun` takes the allowed domains as a `LinkPolicy`; none by default. `EffectiveSettings::linkDomains()` gives those saved from the admin, which the composer of `ExecuteRun` adds to the domain of the site.
+
 ## Triggers
 
 Declare what starts an agent, with attributes or with `on(Trigger::…)`, then register once when your code boots:

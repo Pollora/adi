@@ -17,6 +17,7 @@ use Pollora\Adi\Domain\Budget\Reservation;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
 use Pollora\Adi\Domain\Exception\ModelCallException;
 use Pollora\Adi\Domain\Model\Message;
+use Pollora\Adi\Domain\Model\MessageRole;
 use Pollora\Adi\Domain\Model\ModelPrice;
 use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Model\ModelRequest;
@@ -39,6 +40,7 @@ use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunEventType;
 use Pollora\Adi\Domain\Run\RunStatus;
 use Pollora\Adi\Domain\Run\TaskMessage;
+use Pollora\Adi\Domain\Tool\LinkPolicy;
 use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Domain\Tool\ToolDefinition;
 use Pollora\Adi\Domain\Tool\ToolEffect;
@@ -73,6 +75,7 @@ final readonly class ExecuteRun
      * @param  int  $maxOutputTokens  Longest answer a model call may give.
      * @param  (Closure(): DateTimeImmutable)|null  $now  The clock.
      * @param  (Closure(int): void)|null  $wait  Waits some seconds before another attempt.
+     * @param  LinkPolicy  $links  Which links a model may write: by default, only those the run was given.
      */
     public function __construct(
         private AgentRegistry $agents,
@@ -89,6 +92,7 @@ final readonly class ExecuteRun
         private int $maxOutputTokens = 4096,
         ?Closure $now = null,
         ?Closure $wait = null,
+        private LinkPolicy $links = new LinkPolicy,
     ) {
         $this->estimator = new CostEstimator($prices);
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable;
@@ -210,7 +214,7 @@ final readonly class ExecuteRun
                     throw RunEnded::failed('The run reached its limit of steps.');
                 }
 
-                $response = $this->ask($run, $agent, $models, $messages, $tools, $deadline);
+                $response = $this->withoutForeignLinks($this->ask($run, $agent, $models, $messages, $tools, $deadline), $agent, $messages);
 
                 if ($response->refused) {
                     throw RunEnded::failed('The provider refused to answer.');
@@ -387,6 +391,41 @@ final readonly class ExecuteRun
         }
 
         return $models;
+    }
+
+    /**
+     * The answer without the links the model may not write. Done before anything
+     * reads it: what is kept, approved and run is the same.
+     *
+     * @param  list<Message>  $messages  What the model was given.
+     */
+    private function withoutForeignLinks(ModelResponse $response, AgentDefinition $agent, array $messages): ModelResponse
+    {
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
+        $seen = [$agent->instructions];
+
+        foreach ($messages as $message) {
+            if ($message->role === MessageRole::User) {
+                $seen[] = $message->text;
+            }
+
+            foreach ($message->toolResults as $result) {
+                $seen[] = (string) json_encode($result->content, $flags);
+            }
+        }
+
+        $seen = implode("\n", $seen);
+        $seen .= "\n".html_entity_decode($seen, ENT_QUOTES | ENT_HTML5);
+
+        return new ModelResponse(
+            $response->model,
+            $this->links->text($response->text, $seen),
+            $response->usage,
+            array_map(fn (ToolCall $call): ToolCall => new ToolCall($call->id, $call->ability, $this->links->arguments($call->arguments, $seen), $call->readable, $call->position, $call->index), $response->toolCalls),
+            $response->truncated,
+            $response->refused,
+            $response->providerState,
+        );
     }
 
     /**

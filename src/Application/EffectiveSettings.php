@@ -89,6 +89,17 @@ final class EffectiveSettings
         return $saved instanceof SiteSettings ? $saved->retention ?? new Retention : null;
     }
 
+    /**
+     * Domains agents may link to besides that of the site; none when the saved
+     * settings cannot be read.
+     *
+     * @return list<string>
+     */
+    public function linkDomains(): array
+    {
+        return $this->saved()->linkDomains ?? [];
+    }
+
     public function tierSetInCode(string $tier): bool
     {
         return array_key_exists($tier, $this->codeTiers);

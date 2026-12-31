@@ -52,6 +52,7 @@ final readonly class WpdbSiteSettingsStore implements SiteSettingsStore
             $this->lists($data['tiers'] ?? []),
             $this->lists($data['providers'] ?? []),
             $this->retention($data['retention'] ?? null),
+            $this->lists(['link' => $data['link_domains'] ?? []])['link'] ?? [],
         );
     }
 
@@ -66,6 +67,7 @@ final readonly class WpdbSiteSettingsStore implements SiteSettingsStore
             : $this->database->replace($this->database->options, ['option_name' => self::OPTION, 'autoload' => 'off', 'option_value' => Json::encode([
                 'tiers' => $settings->tiers,
                 'providers' => $settings->providers,
+                'link_domains' => $settings->linkDomains,
                 'retention' => $retention instanceof Retention ? [
                     'days' => $retention->days,
                     'redacted' => $retention->redacted,
