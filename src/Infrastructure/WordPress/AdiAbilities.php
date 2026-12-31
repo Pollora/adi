@@ -48,6 +48,9 @@ final readonly class AdiAbilities
 {
     public const string SCOPE = 'adi:run';
 
+    /** What a person agrees to when they grant it: the agents write, within their rights. */
+    private const string GRANTS = 'Give work to the agents of the site and stop it. They spend the budget of the site, and may change it within your rights and their approval rules.';
+
     private const string CATEGORY = 'adi';
 
     private const string WAITING = 'A person must decide in the admin of the site. It cannot be decided from here.';
@@ -168,6 +171,7 @@ final readonly class AdiAbilities
                 'annotations' => ['readonly' => $readonly, 'destructive' => $destructive, 'idempotent' => $readonly || $destructive],
                 'mcp' => ['public' => true],
                 'oauth_scope' => self::SCOPE,
+                'oauth_scope_description' => self::GRANTS,
                 'show_in_rest' => false,
             ],
         ]);

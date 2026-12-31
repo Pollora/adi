@@ -177,7 +177,7 @@ adi offers five abilities, so that an assistant connected to the site (through M
 
 Nothing approves here: what waits for a person is decided in the admin. An agent user is refused, and no agent can be given an `adi/*` ability. What a run handled is sent only to whoever asked for it or may approve, and never where content is redacted.
 
-Runs started this way are `delegated`: on top of the other caps they draw from an envelope of their own, capped by `delegated_monthly_micros` on `/budgets` (no cap of its own until set). Each ability names the OAuth scope it needs in `meta.oauth_scope` (`adi:run`), for the server that exposes it to enforce.
+Runs started this way are `delegated`: on top of the other caps they draw from an envelope of their own, capped by `delegated_monthly_micros` on `/budgets` (no cap of its own until set). Each ability names the OAuth scope it needs in `meta.oauth_scope` (`adi:run`) and its sentence for the consent screen in `meta.oauth_scope_description`, for the server that exposes it to enforce.
 
 ```php
 (new AdiAbilities(Adi::agents(), Adi::missions(), $runs, $missionRuns, $conversations, $changesets,
