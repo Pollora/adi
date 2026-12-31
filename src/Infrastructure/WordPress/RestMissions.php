@@ -180,7 +180,11 @@ final class RestMissions
     private function list(WP_REST_Request $request): WP_REST_Response
     {
         $size = (int) $request['per_page'];
-        $response = new WP_REST_Response(array_map($this->summary(...), $this->store->latest($size, ((int) $request['page'] - 1) * $size)));
+        $response = new WP_REST_Response(array_map(
+            // A mission reads as completed even when an action of one of its runs did not happen.
+            fn (MissionRun $mission): array => $this->summary($mission) + ['failed_actions' => $this->failedActions($mission)],
+            $this->store->latest($size, ((int) $request['page'] - 1) * $size),
+        ));
         $total = $this->store->total();
         $response->header('X-WP-Total', (string) $total);
         $response->header('X-WP-TotalPages', (string) (int) ceil($total / $size));
@@ -257,6 +261,17 @@ final class RestMissions
         }
 
         return $failures;
+    }
+
+    private function failedActions(MissionRun $mission): int
+    {
+        $count = 0;
+
+        foreach ($mission->steps as $step) {
+            $count += $step->runId === null ? 0 : count($this->failures($step->runId, false));
+        }
+
+        return $count;
     }
 
     /**
