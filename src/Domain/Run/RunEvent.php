@@ -17,7 +17,7 @@ final readonly class RunEvent
      */
     private const array METADATA = [
         'status', 'position', 'index', 'ability', 'approval', 'approved', 'by', 'provider', 'model',
-        'input_tokens', 'output_tokens', 'cost', 'reserved', 'thrown_at', 'failed',
+        'input_tokens', 'output_tokens', 'cost', 'reserved', 'thrown_at', 'failed', 'edited',
     ];
 
     /**
