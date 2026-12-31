@@ -147,6 +147,22 @@ wp adi eval alt-writer --models=anthropic/claude-haiku-4-5,anthropic/claude-sonn
 
 `$evaluation` builds `EvaluateAgent` with a `StartRun` given `new NoDispatch`, and an `ExecuteRun` whose router is `ConfiguredModelRouter::only($model, $providers)` for a named model, so that the sensitivity of the agent still excludes providers.
 
+## Usage report
+
+`GET /adi/v1/usage?from=2030-01&to=2030-03` (`adi_view`, an application password works) gives, by month, what each agent did inside each mission or outside any: runs, completed, failed or timed out, finished, approvals decided and approved as proposed, cost, and time saved. `format=csv` returns the same rows as a file. Up to 12 months at once; this month when none is named.
+
+Months are those of the site, and a run belongs to the month it was started in. Dry runs and evaluations are billed but are not work done: their cost is kept apart and they count nowhere else. Costs come from the journal, billed failed calls included.
+
+Time saved is your estimate of what one job takes a person, times the jobs completed:
+
+```php
+Adi::agent('alt-writer')->timeSaved(5); // or #[EstimatedTimeSaved(minutes: 5)]
+```
+
+```php
+(new RestUsage(Adi::agents(), Adi::missions(), fn () => new WpdbUsageReader($wpdb)))->register();
+```
+
 ## Watching runs
 
 `ObservedRunJournal` stores each fact, then tells observers. With `HookObserver`, each one is a WordPress action, `pollora/adi/<type>`, that receives the `RunEvent`: `status_changed`, `model_called`, `tool_started`, `tool_called`, `approval_requested`, `approval_decided` and `changeset_applied`.

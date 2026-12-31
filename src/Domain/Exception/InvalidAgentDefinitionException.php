@@ -113,6 +113,11 @@ final class InvalidAgentDefinitionException extends InvalidArgumentException
     /**
      * Zero means no requirement; below it, the value has no meaning.
      */
+    public static function noTimeSaved(string $agentId): self
+    {
+        return new self(sprintf('Agent "%s": the time saved by a job is at least one minute.', $agentId));
+    }
+
     public static function negativeLimit(string $name, int $value): self
     {
         return new self(sprintf('"%s" cannot be negative, %d given.', $name, $value));
