@@ -7,7 +7,9 @@ namespace Pollora\Adi\Infrastructure\WordPress;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
+use Pollora\Adi\Application\EffectiveBudgets;
 use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Agent\OnExceed;
 use Pollora\Adi\Domain\Budget\Reservation;
 use Pollora\Adi\Domain\Budget\Spending;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
@@ -30,9 +32,15 @@ use wpdb;
  * given back once it expires.
  *
  * Do not call it inside a transaction of your own: MySQL would commit it.
+ *
+ * The first debit of a month that takes an envelope to the alert threshold of its
+ * cap fires `adi/budget/alert`, once, with the scope (`site`, `agent` or
+ * `delegated`), the agent id or null, what is spent and the cap, both Money.
  */
 final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBudgetReader
 {
+    public const string ALERT_HOOK = 'adi/budget/alert';
+
     /** A transaction chosen as the victim of a deadlock is run again. */
     private const int ATTEMPTS = 3;
 
@@ -52,6 +60,7 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
      * @param  int  $lifetime  Seconds after which an unsettled reservation is given back. Longer than any model call.
      * @param  (Closure(): DateTimeImmutable)|null  $now  The clock, in the timezone months are counted in; the site's by default.
      * @param  Money|null  $delegatedMonthly  What the runs asked by outside assistants may spend in a month.
+     * @param  int  $alertPercent  The share of a cap, from 1 to 100, from which the alert is fired.
      */
     public function __construct(
         private readonly wpdb $database,
@@ -59,6 +68,7 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
         private readonly int $lifetime = 3600,
         ?Closure $now = null,
         private readonly ?Money $delegatedMonthly = null,
+        private readonly int $alertPercent = EffectiveBudgets::ALERT_PERCENT,
     ) {
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable('now', wp_timezone());
         $this->schema = new LedgerSchema($database);
@@ -81,18 +91,21 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
             $caps[$this->delegatedEnvelope()] = $this->delegatedMonthly;
         }
 
+        // An agent set to warn goes past its own caps; those of the site still stop it.
+        $warnOnly = $budget->onExceed === OnExceed::Alert ? [$this->agentEnvelope($run->agentId), "run:{$run->id}"] : [];
+
         // Outside the transaction: inside it, two runs creating the same row would deadlock.
         foreach (array_keys($caps) as $envelope) {
             $this->write('INSERT IGNORE INTO %i (envelope) VALUES (%s)', $this->schema->budgets(), $envelope);
         }
 
         $reservation = new Reservation(wp_generate_uuid4(), $run->id, $amount);
-        $left = $this->setAside($reservation, $caps);
+        $left = $this->setAside($reservation, $caps, $warnOnly);
 
         if ($left instanceof Money) {
             // What is missing may be held by reservations nobody will ever settle.
             $this->releaseExpired();
-            $left = $this->setAside($reservation, $caps);
+            $left = $this->setAside($reservation, $caps, $warnOnly);
         }
 
         if ($left instanceof Money) {
@@ -152,7 +165,7 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
      */
     public function debit(Reservation $reservation, Money $cost): void
     {
-        $this->transaction(function () use ($reservation, $cost): void {
+        $debited = $this->transaction(function () use ($reservation, $cost): array {
             $row = $this->locked($reservation->id);
 
             if ($row === null) {
@@ -160,7 +173,7 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
             }
 
             if ($row['debited'] !== null) {
-                return;
+                return [];
             }
 
             // Already given back when the call outlived the reservation: the money is spent all the same.
@@ -177,7 +190,14 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
             }
 
             $this->write('UPDATE %i SET debited = %d WHERE id = %s', $this->schema->ledger(), $cost->micros, $reservation->id);
+
+            return $this->envelopes($row);
         });
+
+        // After the commit: an alert must neither hold the locks nor undo a debit.
+        foreach ($debited as $envelope) {
+            $this->alert($envelope);
+        }
     }
 
     /**
@@ -221,6 +241,40 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
         } while (count($ids) === self::BATCH);
 
         return $released;
+    }
+
+    /**
+     * Fire the alert of an envelope that has just reached its threshold.
+     */
+    private function alert(string $envelope): void
+    {
+        $parts = explode(':', $envelope);
+
+        if ($parts[0] === 'run') {
+            return;
+        }
+
+        try {
+            // One update: of two debits reaching it together, one only says so.
+            $reached = $this->write(
+                'UPDATE %i SET alerted = 1 WHERE envelope = %s AND alerted = 0 AND cap > 0 AND spent * 100 >= cap * %d',
+                $this->schema->budgets(),
+                $envelope,
+                $this->alertPercent,
+            );
+
+            if ($reached !== 1) {
+                return;
+            }
+
+            $row = $this->database->get_row($this->database->prepare('SELECT spent, cap FROM %i WHERE envelope = %s', $this->schema->budgets(), $envelope), ARRAY_A);
+            $this->checkRead();
+
+            do_action(self::ALERT_HOOK, $parts[0], $parts[0] === 'agent' ? $parts[1] : null, Money::micros((int) ($row['spent'] ?? 0)), Money::micros((int) ($row['cap'] ?? 0)));
+        } catch (Throwable $error) {
+            // The money is booked: a warning that fails must not fail the call.
+            error_log(sprintf('adi: the alert of a budget failed (%s)', $error::class));
+        }
     }
 
     private function spending(string $envelope): Spending
@@ -279,18 +333,21 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
      * Take the amount from every envelope, or from none.
      *
      * @param  array<string, Money|null>  $caps  Cap of each envelope, in the order they are locked.
+     * @param  list<string>  $warnOnly  Envelopes whose cap is kept for the alert and refuses nothing.
      * @return Money|null What is left in the envelope that refused, or null once reserved.
      *
      * @throws BudgetLedgerException
      */
-    private function setAside(Reservation $reservation, array $caps): ?Money
+    private function setAside(Reservation $reservation, array $caps, array $warnOnly): ?Money
     {
         ksort($caps);
 
-        return $this->transaction(function () use ($reservation, $caps): ?Money {
+        return $this->transaction(function () use ($reservation, $caps, $warnOnly): ?Money {
             $micros = $reservation->amount->micros;
 
             foreach ($caps as $envelope => $cap) {
+                $cap = in_array($envelope, $warnOnly, true) ? null : $cap;
+
                 // The revision makes the row change even for an amount of zero, so that no row changed means no room.
                 $taken = $cap instanceof Money
                     ? $this->write(
@@ -309,6 +366,13 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
 
                     return Money::micros(max(0, $cap->micros - $used));
                 }
+            }
+
+            // The cap this reservation was held to, which its debit is compared with.
+            foreach ($caps as $envelope => $cap) {
+                $cap instanceof Money
+                    ? $this->write('UPDATE %i SET cap = %d WHERE envelope = %s', $this->schema->budgets(), $cap->micros, $envelope)
+                    : $this->write('UPDATE %i SET cap = NULL WHERE envelope = %s', $this->schema->budgets(), $envelope);
             }
 
             $this->write(

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Agent\OnExceed;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
 use Pollora\Adi\Domain\Exception\BudgetLedgerException;
 use Pollora\Adi\Domain\Money;
@@ -128,4 +129,44 @@ it('gives back the reservation of a process that never settled it', function ():
     $brief->reserve(integrationRun($this->agent), $budget, Money::of(1));
 
     expect(committed($this->agent))->toBe(1_000_000);
+});
+
+it('says once that an envelope reached its alert threshold', function (): void {
+    global $wpdb;
+
+    $alerts = [];
+    $listen = static function (string $scope, ?string $agent, Money $spent, Money $cap) use (&$alerts): void {
+        $alerts[] = [$scope, $agent, $spent->micros, $cap->micros];
+    };
+    add_action(WpdbBudgetLedger::ALERT_HOOK, $listen, 10, 4);
+
+    $agent = 'it-'.bin2hex(random_bytes(6));
+    $ledger = new WpdbBudgetLedger($wpdb, alertPercent: 50);
+    $spend = static function (int $micros) use ($ledger, $agent): void {
+        $reservation = $ledger->reserve(integrationRun($agent), new AgentBudget(perRun: Money::micros(1000), perMonth: Money::micros(1000)), Money::micros($micros));
+        $ledger->debit($reservation, Money::micros($micros));
+    };
+
+    $spend(499);
+    expect($alerts)->toBe([]);
+
+    $spend(100);
+    $spend(100);
+    remove_action(WpdbBudgetLedger::ALERT_HOOK, $listen, 10);
+
+    expect($alerts)->toBe([['agent', $agent, 599, 1000]]);
+});
+
+it('goes past the caps of an agent set to warn, never past that of the site', function (): void {
+    global $wpdb;
+
+    $agent = 'it-'.bin2hex(random_bytes(6));
+    $budget = new AgentBudget(perRun: Money::micros(100), perMonth: Money::micros(100), onExceed: OnExceed::Alert);
+    $ledger = new WpdbBudgetLedger($wpdb);
+
+    $ledger->debit($ledger->reserve(integrationRun($agent), $budget, Money::micros(500)), Money::micros(500));
+
+    expect($ledger->agent($agent)->spent->micros)->toBe(500)
+        ->and(fn () => (new WpdbBudgetLedger($wpdb, siteMonthly: Money::zero()))->reserve(integrationRun($agent), $budget, Money::micros(1)))
+        ->toThrow(BudgetExceededException::class);
 });

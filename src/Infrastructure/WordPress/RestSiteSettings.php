@@ -72,6 +72,7 @@ final readonly class RestSiteSettings
                 'changeset_days' => $days,
                 'pending_days' => ['minimum' => 1] + $days,
             ]],
+            'link_domains' => ['type' => 'array', 'maxItems' => 100, 'items' => ['type' => 'string', 'maxLength' => 191]],
             'start_over' => ['type' => 'boolean', 'default' => false],
         ], $this->personOnly(...));
     }
@@ -112,6 +113,10 @@ final readonly class RestSiteSettings
         if ($request->has_param('retention')) {
             $given = $request['retention'];
             $changes['retention'] = $given === null ? null : new Retention((int) $given['days'], (bool) $given['redacted'], (int) $given['changeset_days'], (int) $given['pending_days']);
+        }
+
+        if ($request->has_param('link_domains')) {
+            $changes['link_domains'] = array_values(array_map(strval(...), (array) $request['link_domains']));
         }
 
         try {
@@ -159,6 +164,7 @@ final readonly class RestSiteSettings
                 'pending_days' => $retention->pendingDays,
                 'source' => $settings->retentionSetInCode() ? 'code' : ($saved?->retention instanceof Retention ? 'admin' : 'none'),
             ],
+            'link_domains' => $settings->linkDomains(),
             'providers' => ($this->providers)(),
             'agents' => $this->agents(),
         ]);
