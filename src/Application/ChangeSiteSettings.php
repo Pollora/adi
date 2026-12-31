@@ -25,7 +25,7 @@ final readonly class ChangeSiteSettings
     /**
      * Only what is named changes; null removes what the admin had set.
      *
-     * @param  array{tiers?: array<string, list<string>|null>, providers?: array<string, list<string>|null>, retention?: Retention|null}  $changes
+     * @param  array{tiers?: array<string, list<string>|null>, providers?: array<string, list<string>|null>, retention?: Retention|null, link_domains?: list<string>}  $changes
      * @param  bool  $startOver  Replace saved settings that cannot be read.
      *
      * @throws InvalidSiteSettingsException When the code sets the value, or it is not one.
@@ -85,7 +85,26 @@ final readonly class ChangeSiteSettings
             $retention = $changes['retention'];
         }
 
-        $settings = new SiteSettings($tiers, $providers, $retention);
+        $domains = $saved->linkDomains;
+
+        if (array_key_exists('link_domains', $changes)) {
+            $domains = [];
+
+            foreach ($changes['link_domains'] as $domain) {
+                $domain = strtolower(trim($domain));
+
+                // A name with a dot, as in example.com: no scheme, path, port or wildcard.
+                if (preg_match('~^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}\z~', $domain) !== 1) {
+                    throw InvalidSiteSettingsException::unknown('domain name', $domain);
+                }
+
+                $domains[] = $domain;
+            }
+
+            $domains = array_values(array_unique($domains));
+        }
+
+        $settings = new SiteSettings($tiers, $providers, $retention, $domains);
         $this->store->save($settings, $userId);
 
         return $settings;
