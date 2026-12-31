@@ -62,6 +62,8 @@ final class AgentBuilder
     /** @var class-string|null */
     private ?string $output = null;
 
+    private ?int $minutesSaved = null;
+
     /**
      * @param  string  $id  Lowercase words separated by dashes, unique on the site.
      */
@@ -206,6 +208,16 @@ final class AgentBuilder
     }
 
     /**
+     * The minutes a person would have spent on one job, for reports. Your estimate.
+     */
+    public function timeSaved(int $minutes): self
+    {
+        $this->minutesSaved = $minutes;
+
+        return $this;
+    }
+
+    /**
      * Start the agent on these triggers.
      */
     public function on(Trigger ...$triggers): self
@@ -281,6 +293,7 @@ final class AgentBuilder
             triggers: $this->triggers,
             adminEditable: $this->adminEditable,
             output: $this->output,
+            minutesSaved: $this->minutesSaved,
         );
     }
 

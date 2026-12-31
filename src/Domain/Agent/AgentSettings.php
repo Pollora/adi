@@ -90,6 +90,7 @@ final readonly class AgentSettings
             adminEditable: $agent->adminEditable,
             output: $agent->output,
             enabled: $this->switchesOff($agent->adminEditable) ? false : $agent->enabled,
+            minutesSaved: $agent->minutesSaved,
         );
     }
 

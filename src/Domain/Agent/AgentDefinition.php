@@ -47,7 +47,12 @@ final readonly class AgentDefinition
         public array $adminEditable = [],
         public ?string $output = null,
         public bool $enabled = true,
+        public ?int $minutesSaved = null,
     ) {
+        if ($minutesSaved !== null && $minutesSaved < 1) {
+            throw InvalidAgentDefinitionException::noTimeSaved($id);
+        }
+
         if (preg_match(self::ID_PATTERN, $id) !== 1) {
             throw InvalidAgentDefinitionException::malformedId($id);
         }
