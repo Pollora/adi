@@ -49,6 +49,8 @@ final readonly class StartRun
      * @param  string  $occurrence  See IdempotencyKey::for().
      * @param  bool  $dryRun  Propose the writes instead of making them. An agent that only
      *                        simulates does so whatever is said here.
+     * @param  string|null  $id  A UUID chosen beforehand, so that who asks can tell the run apart
+     *                           even when it stops before hearing the answer.
      * @return Run|null The queued run, or null when the same work already has one.
      *
      * @throws AgentNotFoundException
@@ -63,6 +65,7 @@ final readonly class StartRun
         string $object = '',
         string $occurrence = '',
         bool $dryRun = false,
+        ?string $id = null,
     ): ?Run {
         $dryRun = $this->agents->get($agentId)->policy->dryRun || $dryRun;
 
@@ -71,7 +74,7 @@ final readonly class StartRun
         }
 
         $run = Run::queue(
-            Uuid::v4(),
+            $id ?? Uuid::v4(),
             $agentId,
             $trigger,
             IdempotencyKey::for($agentId, $trigger, $object, $inputs, $occurrence, $dryRun),

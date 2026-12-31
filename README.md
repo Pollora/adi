@@ -438,6 +438,58 @@ composer qa:fast
 
 Agents working in this repository read [AGENTS.md](AGENTS.md).
 
+## Missions
+
+A mission carries several agents' tasks in the order you say. Declare it in code, fluently or on a class:
+
+```php
+Adi::mission('weekly-news')
+    ->step('research', 'researcher')
+    ->step('write', 'writer', after: ['research'], task: fn (array $results) => ['notes' => $results['research']])
+    ->checkpoint('review', 'Publish this draft?', after: ['write'])
+    ->step('publish', 'publisher', after: ['review']);
+```
+
+```php
+#[Mission('weekly-news', label: 'Weekly news')]
+final class WeeklyNews
+{
+    #[Step('researcher')]
+    public function research(): array
+    {
+        return ['topic' => 'news'];
+    }
+
+    #[Step('writer', after: ['research'])]
+    public function write(array $results): array
+    {
+        return ['notes' => $results['research']];
+    }
+
+    #[Checkpoint('Publish this draft?', after: ['write'])]
+    public function review(): void {}
+}
+```
+
+- A step waits for the steps named in `after`, declared before it. Steps that wait for nothing of each other run side by side.
+- Without a task, a step is given the answers of the agents it waits for, looking past checkpoints. A step's method is given what all the steps before it answered, by id, and returns what its agent works on. Throw `InvalidStepResultException` to stop the mission: its message is shown, so put no content in it.
+- Every step is an ordinary run: same rights as whoever started the mission, same budgets, approvals, journal and undo.
+- A checkpoint waits for a person who may approve. With four eyes, whoever started the mission cannot approve it.
+- A failed run, a refused checkpoint or a stopped agent ends the mission; its open runs are cancelled.
+- A waiting mission holds no PHP process. [Neuron](https://github.com/neuron-core/neuron-ai)'s workflow engine keeps its pause in the database, signed with a key of the site.
+
+Add `MissionDiscovery` to the discovery engine to find the classes. A mission declared wrong is left out, and `Adi::missions()->problems()` says why.
+
+Wire it beside the runs:
+
+```php
+(new MissionSchema($wpdb))->install();
+
+(new MissionScheduler($workflow, $advance, $store, new WordPressMissionWaker, $retention))->register();
+```
+
+`StartMission` and `DecideMission` start, decide and cancel. Checking that a person may start a mission is the caller's job, as for a task.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

@@ -21,6 +21,8 @@ final class Adi
 {
     private static ?AgentRegistry $agents = null;
 
+    private static ?MissionRegistry $missions = null;
+
     private static ?AdiFake $fake = null;
 
     /**
@@ -46,11 +48,36 @@ final class Adi
     }
 
     /**
+     * Declare a mission: steps carried out by several agents. The same id twice is an error.
+     */
+    public static function mission(string $id): MissionBuilder
+    {
+        $builder = new MissionBuilder($id);
+
+        self::missions()->add($builder);
+
+        return $builder;
+    }
+
+    /**
+     * Every mission declared so far.
+     */
+    public static function missions(): MissionRegistry
+    {
+        return self::$missions ??= new MissionRegistry;
+    }
+
+    /**
      * Use another registry, such as one bound in a container. Null starts afresh, for tests.
      */
     public static function useRegistry(?AgentRegistry $registry): void
     {
         self::$agents = $registry;
+
+        if (! $registry instanceof AgentRegistry) {
+            self::$missions = null;
+        }
+
         self::$fake = null;
     }
 
