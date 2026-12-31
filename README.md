@@ -145,7 +145,7 @@ Each case is a dry run: it reads the site, writes nothing, and its proposals are
 (new RestEvaluations(Adi::agents(), Adi::evaluations(), fn () => new WpdbEvaluationStore($wpdb)))->register();
 ```
 
-`$evaluation` builds `EvaluateAgent` with a `StartRun` whose dispatcher sends nothing, and an `ExecuteRun` whose router is `new ConfiguredModelRouter([$tier => [$model]], $providers)` for a named model, so that the sensitivity of the agent still excludes providers.
+`$evaluation` builds `EvaluateAgent` with a `StartRun` given `new NoDispatch`, and an `ExecuteRun` whose router is `ConfiguredModelRouter::only($model, $providers)` for a named model, so that the sensitivity of the agent still excludes providers.
 
 ## Watching runs
 

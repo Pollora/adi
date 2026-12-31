@@ -14,7 +14,6 @@ use Pollora\Adi\Domain\Evaluation\Outcome;
 use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Model\ModelRequest;
 use Pollora\Adi\Domain\Money;
-use Pollora\Adi\Domain\Port\Dispatcher;
 use Pollora\Adi\Domain\Port\EvaluationStore;
 use Pollora\Adi\Domain\Port\Simulation;
 use Pollora\Adi\Domain\Port\ToolGateway;
@@ -23,6 +22,7 @@ use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Domain\Tool\ToolResult;
 use Pollora\Adi\EvaluationRegistry;
 use Pollora\Adi\Infrastructure\Evaluation\NeuronAnswerChecker;
+use Pollora\Adi\Infrastructure\Evaluation\NoDispatch;
 use Pollora\Adi\Infrastructure\Routing\ConfiguredModelRouter;
 use Pollora\Adi\Tests\Fixtures\PendingChangesetsInMemory;
 use Pollora\Adi\Tests\Fixtures\RunDoubles;
@@ -72,22 +72,17 @@ beforeEach(function (): void {
         }
     };
 
-    $sendsNothing = new class implements Dispatcher
-    {
-        public function dispatch(string $runId): void {}
-    };
-
     /** @var array<string, list<string>> $providers */
     $this->providers = [];
-    $this->evaluate = function (string $model = 'one/first', float $cap = 1.0) use ($gateway, $sendsNothing): EvaluationReport {
+    $this->evaluate = function (string $model = 'one/first', float $cap = 1.0) use ($gateway): EvaluationReport {
         [$provider, $name] = explode('/', $model);
 
         return (new EvaluateAgent(
             $this->agents,
-            new StartRun($this->agents, $this->doubles, $sendsNothing, $this->doubles),
+            new StartRun($this->agents, $this->doubles, new NoDispatch, $this->doubles),
             function (?ModelRef $pinned) use ($gateway): ExecuteRun {
                 $router = $pinned instanceof ModelRef
-                    ? new ConfiguredModelRouter(['standard' => [$pinned->provider.'/'.$pinned->model]], $this->providers)
+                    ? ConfiguredModelRouter::only($pinned, $this->providers)
                     : $this->doubles;
 
                 return new ExecuteRun($this->agents, $this->doubles, $this->doubles, $this->doubles, $router, $this->doubles, $gateway, $this->doubles, $this->doubles, $this->doubles, $this->doubles->approvals);

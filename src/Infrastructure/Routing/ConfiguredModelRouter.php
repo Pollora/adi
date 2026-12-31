@@ -44,6 +44,21 @@ final readonly class ConfiguredModelRouter implements ModelRouter
     }
 
     /**
+     * Every task on this one model, such as to measure it. The providers a sensitivity
+     * allows still apply.
+     *
+     * @param  array<string, list<string>>  $providers  See the constructor.
+     *
+     * @throws InvalidRoutingException
+     */
+    public static function only(ModelRef $model, array $providers = []): self
+    {
+        $name = $model->provider.'/'.$model->model;
+
+        return new self(array_fill_keys(array_column(ModelTier::cases(), 'value'), [$name]), $providers);
+    }
+
+    /**
      * Every model of every tier, once: what the site may call.
      *
      * @return list<string>
