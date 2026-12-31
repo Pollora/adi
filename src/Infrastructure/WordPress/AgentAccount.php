@@ -168,7 +168,7 @@ final class AgentAccount implements Reviewers
      */
     private function withoutRightsOnAgents(array $held, array $required, array $arguments, WP_User $user): array
     {
-        $rights = array_column(Capability::cases(), 'value');
+        $rights = array_map(static fn (Capability $case): string => $case->value, Capability::cases());
 
         // Asked at every capability check of the site: the user is only looked up when it matters.
         if (array_intersect($required, $rights) === [] || ! $this->isAgent($user->ID)) {

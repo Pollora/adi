@@ -55,7 +55,7 @@ final readonly class ConfiguredModelRouter implements ModelRouter
     {
         $name = $model->provider.'/'.$model->model;
 
-        return new self(array_fill_keys(array_column(ModelTier::cases(), 'value'), [$name]), $providers);
+        return new self(array_fill_keys(array_map(static fn (ModelTier $case): string => $case->value, ModelTier::cases()), [$name]), $providers);
     }
 
     /**

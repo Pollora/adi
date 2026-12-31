@@ -98,7 +98,7 @@ final readonly class RestApi
         $this->read('/agents/(?P<id>'.RestRoute::AGENT.')', Capability::View, $this->agent(...));
         $this->read('/runs', Capability::View, $this->runs(...), $this->paging() + [
             'agent' => ['type' => 'string', 'maxLength' => 191],
-            'status' => ['type' => 'string', 'enum' => array_column(RunStatus::cases(), 'value')],
+            'status' => ['type' => 'string', 'enum' => array_map(static fn (RunStatus $case): string => $case->value, RunStatus::cases())],
             'from' => ['type' => 'string', 'format' => 'date-time'],
             'to' => ['type' => 'string', 'format' => 'date-time'],
             // What a run changed is content: searching by it takes adi_approve.

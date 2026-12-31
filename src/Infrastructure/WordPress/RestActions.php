@@ -111,7 +111,7 @@ final readonly class RestActions
                     'run_micros' => ['type' => ['integer', 'null'], 'minimum' => 0],
                     'month_micros' => ['type' => ['integer', 'null'], 'minimum' => 0],
                 ]],
-                'approval' => ['type' => ['string', 'null'], 'enum' => [...array_column(ApprovalRequirement::cases(), 'value'), null]],
+                'approval' => ['type' => ['string', 'null'], 'enum' => [...array_map(static fn (ApprovalRequirement $case): string => $case->value, ApprovalRequirement::cases()), null]],
             ], $this->personOnly(...));
         }
 
