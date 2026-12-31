@@ -70,7 +70,7 @@ final readonly class WpdbBudgetSettingsStore implements BudgetSettingsStore
             );
         }
 
-        return new BudgetSettings($this->money($data['site'] ?? null), $alert, $read);
+        return new BudgetSettings($this->money($data['site'] ?? null), $alert, $read, $this->money($data['delegated'] ?? null));
     }
 
     /**
@@ -82,6 +82,7 @@ final readonly class WpdbBudgetSettingsStore implements BudgetSettingsStore
             ? $this->database->delete($this->database->options, ['option_name' => self::OPTION])
             : $this->database->replace($this->database->options, ['option_name' => self::OPTION, 'autoload' => 'off', 'option_value' => Json::encode([
                 'site' => $settings->siteMonthly?->micros,
+                'delegated' => $settings->delegatedMonthly?->micros,
                 'alert' => $settings->alertPercent,
                 'prices' => array_map(static fn (ModelPrice $price): array => [
                     'input' => $price->input->micros,

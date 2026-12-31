@@ -16,15 +16,17 @@ final readonly class BudgetSettings
      * @param  Money|null  $siteMonthly  What all agents together may spend in a month.
      * @param  int|null  $alertPercent  The share of a cap from which it is said to be nearly spent, from 1 to 100.
      * @param  array<string, ModelPrice>  $prices  Keyed by `provider/model`.
+     * @param  Money|null  $delegatedMonthly  What the work asked by outside assistants may spend in a month.
      */
     public function __construct(
         public ?Money $siteMonthly = null,
         public ?int $alertPercent = null,
         public array $prices = [],
+        public ?Money $delegatedMonthly = null,
     ) {}
 
     public function isEmpty(): bool
     {
-        return ! $this->siteMonthly instanceof Money && $this->alertPercent === null && $this->prices === [];
+        return ! $this->siteMonthly instanceof Money && $this->alertPercent === null && $this->prices === [] && ! $this->delegatedMonthly instanceof Money;
     }
 }

@@ -15,6 +15,9 @@ use Pollora\Adi\Domain\Exception\InvalidAgentDefinitionException;
  */
 final readonly class AgentDefinition
 {
+    /** The namespace of the abilities adi offers to outside assistants. */
+    public const string OWN_ABILITIES = 'adi/';
+
     private const string ID_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\z/';
 
     private const string ABILITY_PATTERN = '/^[a-z0-9-]+(?:\/[a-z0-9-]+)+\z/';
@@ -64,6 +67,13 @@ final readonly class AgentDefinition
         foreach ($abilities as $ability) {
             if (preg_match(self::ABILITY_PATTERN, $ability) !== 1) {
                 throw InvalidAgentDefinitionException::malformedAbility($id, $ability);
+            }
+        }
+
+        // An agent that could start agents would multiply itself past every budget meant for one.
+        foreach ($abilities as $ability) {
+            if (str_starts_with($ability, self::OWN_ABILITIES)) {
+                throw InvalidAgentDefinitionException::givenOwnAbility($id, $ability);
             }
         }
 

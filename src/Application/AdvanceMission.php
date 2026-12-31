@@ -283,6 +283,7 @@ final readonly class AdvanceMission
                     occurrence: $mission->id.':'.$step->id,
                     dryRun: $mission->dryRun,
                     id: (string) $step->runId,
+                    delegated: $mission->delegated,
                 );
 
                 // Ended while the run was being queued: nothing of it stays open.

@@ -163,6 +163,28 @@ Adi::agent('alt-writer')->timeSaved(5); // or #[EstimatedTimeSaved(minutes: 5)]
 (new RestUsage(Adi::agents(), Adi::missions(), fn () => new WpdbUsageReader($wpdb)))->register();
 ```
 
+## Outside assistants
+
+adi offers five abilities, so that an assistant connected to the site (through MCP Connector, for instance) can hand work to agents as the person it is connected as:
+
+| Ability | Does | Right |
+|---|---|---|
+| `adi/list-agents` | The agents and missions that can be given work | `adi_run_tasks` |
+| `adi/run-agent` | Gives a task, returns the run id | `adi_run_tasks` |
+| `adi/start-mission` | Starts a mission | `adi_run_tasks` |
+| `adi/get-run` | Where a run or mission run stands, what it answered and proposes | their own, or `adi_view` |
+| `adi/cancel-run` | Stops a run or mission run | their own, or `adi_approve` |
+
+Nothing approves here: what waits for a person is decided in the admin. An agent user is refused, and no agent can be given an `adi/*` ability. What a run handled is sent only to whoever asked for it or may approve, and never where content is redacted.
+
+Runs started this way are `delegated`: on top of the other caps they draw from an envelope of their own, capped by `delegated_monthly_micros` on `/budgets` (no cap of its own until set). Each ability names the OAuth scope it needs in `meta.oauth_scope` (`adi:run`), for the server that exposes it to enforce.
+
+```php
+(new AdiAbilities(Adi::agents(), Adi::missions(), $runs, $missionRuns, $conversations, $changesets,
+    fn () => $startRun, fn () => $startMission, fn () => $cancelRun, fn () => $decideMission))->register(); // before init
+new WpdbBudgetLedger($wpdb, $siteMonthly, delegatedMonthly: $budgets->delegatedCap());
+```
+
 ## Watching runs
 
 `ObservedRunJournal` stores each fact, then tells observers. With `HookObserver`, each one is a WordPress action, `pollora/adi/<type>`, that receives the `RunEvent`: `status_changed`, `model_called`, `tool_started`, `tool_called`, `approval_requested`, `approval_decided` and `changeset_applied`.

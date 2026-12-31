@@ -13,7 +13,7 @@ use wpdb;
  */
 final class RunSchema
 {
-    private const string VERSION = '7';
+    private const string VERSION = '8';
 
     private const string VERSION_OPTION = 'pollora_adi_runs_version';
 
@@ -55,6 +55,7 @@ final class RunSchema
                 revision bigint(20) unsigned NOT NULL DEFAULT 0,
                 purged tinyint(1) NOT NULL DEFAULT 0,
                 dry_run tinyint(1) NOT NULL DEFAULT 0,
+                delegated tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY  (id),
                 UNIQUE KEY idempotency_key (idempotency_key),
                 KEY status_changed (status, changed_at),

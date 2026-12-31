@@ -70,6 +70,7 @@ final class WpdbRunStore implements RunReader, RunSearch, RunStore
             'changed_at' => $this->utc($run->changedAt),
             'reason' => $run->reason === null ? null : $this->text($run->reason),
             'dry_run' => (int) $run->dryRun,
+            'delegated' => (int) $run->delegated,
         ]);
 
         $error = $this->database->last_error;
@@ -350,6 +351,7 @@ final class WpdbRunStore implements RunReader, RunSearch, RunStore
             $row['reason'] === null ? null : (string) $row['reason'],
             (int) $row['revision'],
             (bool) $row['dry_run'],
+            (bool) $row['delegated'],
         );
     }
 

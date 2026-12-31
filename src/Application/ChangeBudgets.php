@@ -25,7 +25,7 @@ final readonly class ChangeBudgets
     /**
      * Only what is named changes; null removes what the admin had set.
      *
-     * @param  array{site_monthly?: Money|null, alert_percent?: int|null, prices?: array<string, ModelPrice|null>}  $changes
+     * @param  array{site_monthly?: Money|null, delegated_monthly?: Money|null, alert_percent?: int|null, prices?: array<string, ModelPrice|null>}  $changes
      * @param  bool  $startOver  Replace saved settings that cannot be read.
      *
      * @throws InvalidBudgetSettingsException When the code sets the value, or it is not one.
@@ -41,6 +41,7 @@ final readonly class ChangeBudgets
         $cap = $saved->siteMonthly;
         $alert = $saved->alertPercent;
         $prices = $saved->prices;
+        $delegated = array_key_exists('delegated_monthly', $changes) ? $changes['delegated_monthly'] : $saved->delegatedMonthly;
 
         if (array_key_exists('site_monthly', $changes)) {
             $cap = $changes['site_monthly'];
@@ -76,7 +77,7 @@ final readonly class ChangeBudgets
             $prices[$name] = $price;
         }
 
-        $settings = new BudgetSettings($cap, $alert, $prices);
+        $settings = new BudgetSettings($cap, $alert, $prices, $delegated);
         $this->store->save($settings, $userId);
 
         return $settings;

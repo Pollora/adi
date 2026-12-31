@@ -51,6 +51,7 @@ final readonly class StartRun
      *                        simulates does so whatever is said here.
      * @param  string|null  $id  A UUID chosen beforehand, so that who asks can tell the run apart
      *                           even when it stops before hearing the answer.
+     * @param  bool  $delegated  See Run.
      * @return Run|null The queued run, or null when the same work already has one.
      *
      * @throws AgentNotFoundException
@@ -66,6 +67,7 @@ final readonly class StartRun
         string $occurrence = '',
         bool $dryRun = false,
         ?string $id = null,
+        bool $delegated = false,
     ): ?Run {
         $dryRun = $this->agents->get($agentId)->policy->dryRun || $dryRun;
 
@@ -82,6 +84,7 @@ final readonly class StartRun
             $inputs,
             $initiatedBy,
             $dryRun,
+            $delegated,
         );
 
         if (! $this->runs->add($run)) {

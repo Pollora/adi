@@ -47,6 +47,17 @@ final readonly class EffectiveBudgets implements PricingSource
         return $saved instanceof BudgetSettings ? $saved->siteMonthly : Money::zero();
     }
 
+    /**
+     * What the work asked by outside assistants may spend in a month, within the other
+     * caps; null when it has no cap of its own.
+     */
+    public function delegatedCap(): ?Money
+    {
+        $saved = $this->saved();
+
+        return $saved instanceof BudgetSettings ? $saved->delegatedMonthly : Money::zero();
+    }
+
     public function capSetInCode(): ?Money
     {
         return $this->codeSiteMonthly;

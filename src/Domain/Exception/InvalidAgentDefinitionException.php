@@ -113,6 +113,11 @@ final class InvalidAgentDefinitionException extends InvalidArgumentException
     /**
      * Zero means no requirement; below it, the value has no meaning.
      */
+    public static function givenOwnAbility(string $agentId, string $ability): self
+    {
+        return new self(sprintf('Agent "%s" cannot be given "%s": an agent does not start or stop agents.', $agentId, $ability));
+    }
+
     public static function noTimeSaved(string $agentId): self
     {
         return new self(sprintf('Agent "%s": the time saved by a job is at least one minute.', $agentId));

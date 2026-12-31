@@ -15,6 +15,7 @@ use Pollora\Adi\Domain\Exception\BudgetLedgerException;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\BudgetLedger;
 use Pollora\Adi\Domain\Port\BudgetReader;
+use Pollora\Adi\Domain\Port\DelegatedBudgetReader;
 use Pollora\Adi\Domain\Run\Run;
 use Throwable;
 use wpdb;
@@ -30,7 +31,7 @@ use wpdb;
  *
  * Do not call it inside a transaction of your own: MySQL would commit it.
  */
-final class WpdbBudgetLedger implements BudgetLedger, BudgetReader
+final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBudgetReader
 {
     /** A transaction chosen as the victim of a deadlock is run again. */
     private const int ATTEMPTS = 3;
@@ -50,12 +51,14 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader
      * @param  Money|null  $siteMonthly  What all agents together may spend in a month; no cap when null.
      * @param  int  $lifetime  Seconds after which an unsettled reservation is given back. Longer than any model call.
      * @param  (Closure(): DateTimeImmutable)|null  $now  The clock, in the timezone months are counted in; the site's by default.
+     * @param  Money|null  $delegatedMonthly  What the runs asked by outside assistants may spend in a month.
      */
     public function __construct(
         private readonly wpdb $database,
         private readonly ?Money $siteMonthly = null,
         private readonly int $lifetime = 3600,
         ?Closure $now = null,
+        private readonly ?Money $delegatedMonthly = null,
     ) {
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable('now', wp_timezone());
         $this->schema = new LedgerSchema($database);
@@ -73,6 +76,10 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader
             "run:{$run->id}" => $budget->perRun,
             $this->siteEnvelope() => $this->siteMonthly,
         ];
+
+        if ($run->delegated) {
+            $caps[$this->delegatedEnvelope()] = $this->delegatedMonthly;
+        }
 
         // Outside the transaction: inside it, two runs creating the same row would deadlock.
         foreach (array_keys($caps) as $envelope) {
@@ -113,6 +120,21 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader
     public function agent(string $agentId): Spending
     {
         return $this->spending($this->agentEnvelope($agentId));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws BudgetLedgerException
+     */
+    public function delegated(): Spending
+    {
+        return $this->spending($this->delegatedEnvelope());
+    }
+
+    public function delegatedCap(): ?Money
+    {
+        return $this->delegatedMonthly;
     }
 
     public function siteCap(): ?Money
@@ -212,6 +234,11 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader
     private function agentEnvelope(string $agentId): string
     {
         return "agent:{$agentId}:".($this->now)()->format('Y-m');
+    }
+
+    private function delegatedEnvelope(): string
+    {
+        return 'delegated:'.($this->now)()->format('Y-m');
     }
 
     private function siteEnvelope(): string

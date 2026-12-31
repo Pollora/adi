@@ -18,6 +18,7 @@ use Pollora\Adi\Domain\Model\ModelPrice;
 use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\BudgetReader;
+use Pollora\Adi\Domain\Port\DelegatedBudgetReader;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -69,6 +70,7 @@ final readonly class RestBudgets
 
         $this->route->add(WP_REST_Server::CREATABLE, '/budgets', Capability::ManageBudgets, $this->write(...), [
             'site_monthly_micros' => ['type' => ['integer', 'null'], 'minimum' => 0, 'maximum' => self::MAX_MICROS],
+            'delegated_monthly_micros' => ['type' => ['integer', 'null'], 'minimum' => 0, 'maximum' => self::MAX_MICROS],
             'alert_percent' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 100],
             // A list, not a map: a model name holds characters a property name should not.
             'prices' => ['type' => 'array', 'maxItems' => 100, 'items' => [
@@ -102,6 +104,11 @@ final readonly class RestBudgets
         if ($request->has_param('site_monthly_micros')) {
             $micros = $request['site_monthly_micros'];
             $changes['site_monthly'] = $micros === null ? null : Money::micros((int) $micros);
+        }
+
+        if ($request->has_param('delegated_monthly_micros')) {
+            $micros = $request['delegated_monthly_micros'];
+            $changes['delegated_monthly'] = $micros === null ? null : Money::micros((int) $micros);
         }
 
         if ($request->has_param('alert_percent')) {
@@ -155,6 +162,8 @@ final readonly class RestBudgets
             'site' => $this->spending($ledger->site(), $cap) + [
                 'source' => $code instanceof Money ? 'code' : ($saved?->siteMonthly instanceof Money ? 'admin' : 'none'),
             ],
+            // Absent with a ledger that keeps no envelope for that work.
+            ...($ledger instanceof DelegatedBudgetReader ? ['delegated' => $this->spending($ledger->delegated(), $budgets->delegatedCap())] : []),
             'agents' => array_map(fn (string $id): array => $this->agent($id, $ledger), $this->agents->ids()),
             'models' => $this->prices($budgets, $saved),
         ]);

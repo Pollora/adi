@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pollora\Adi\Infrastructure\WordPress;
 
+use Pollora\Adi\Domain\Agent\AgentDefinition;
 use Pollora\Adi\Domain\Port\AbilityCatalog;
 use Pollora\Adi\Domain\Tool\OfferedAbility;
 use WP_Ability;
@@ -18,7 +19,9 @@ final class WpAbilityCatalog implements AbilityCatalog
 {
     public static function isOffered(WP_Ability $ability): bool
     {
-        return ($ability->get_meta()['available_to_admin'] ?? false) === true;
+        // adi's own start agents: no agent is ever given one.
+        return ! str_starts_with($ability->get_name(), AgentDefinition::OWN_ABILITIES)
+            && ($ability->get_meta()['available_to_admin'] ?? false) === true;
     }
 
     /**
