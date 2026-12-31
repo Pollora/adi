@@ -529,6 +529,15 @@ Only `Adi::run()` goes through the fake: a `StartRun` or a `RunScheduler` your c
 | [`pollora/adi-trainer`](https://github.com/Pollora/adi-trainer) | WordPress admin: tasks, approvals, journal, budgets, missions. |
 | [`pollora/ai`](https://github.com/Pollora/ai) | Laravel integration: shared model gateway on `laravel/ai`, queue, Eloquent persistence. |
 
+## Bundling it in a plugin
+
+Two plugins of a site may each ship this package. `bootstrap.php` makes the newest copy serve both. Composer runs it once, so a plugin requires it itself, and reads no class of `Pollora\Adi` before `plugins_loaded`:
+
+```php
+require_once __DIR__.'/vendor/autoload.php';
+require_once __DIR__.'/vendor/pollora/adi/bootstrap.php';
+```
+
 ## Requirements (planned)
 
 - PHP 8.3 or later
