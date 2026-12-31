@@ -270,6 +270,10 @@ What a model writes, in its answer and in the arguments of its calls, loses the 
 
 `ExecuteRun` takes the allowed domains as a `LinkPolicy`; none by default. `EffectiveSettings::linkDomains()` gives those saved from the admin, which the composer of `ExecuteRun` adds to the domain of the site.
 
+### Content written by others
+
+An ability that returns what third parties wrote (comments, orders, form entries, pages of other sites) says so in its `meta`: `'untrusted' => true`. Its results reach the model named as data, and once a run has read such content, every write it asks for waits for a person, whatever the approval policy of the agent. A dry run writes nothing and is not held up.
+
 ## Triggers
 
 Declare what starts an agent, with attributes or with `on(Trigger::…)`, then register once when your code boots:
