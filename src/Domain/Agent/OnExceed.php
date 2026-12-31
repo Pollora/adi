@@ -17,6 +17,6 @@ enum OnExceed: string
     /** Pause until a human allows the overrun. */
     case Ask = 'ask';
 
-    /** Continue and warn. The site's own envelope still stops the run. */
+    /** Continue and warn about the monthly cap. The site's own envelope still stops the run. */
     case Alert = 'alert';
 }

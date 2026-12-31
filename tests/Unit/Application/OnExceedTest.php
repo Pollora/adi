@@ -6,17 +6,21 @@ use Pollora\Adi\AgentBuilder;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Application\ExecuteRun;
 use Pollora\Adi\Application\StartRun;
+use Pollora\Adi\Domain\Agent\AgentBudget;
 use Pollora\Adi\Domain\Agent\ModelTier;
 use Pollora\Adi\Domain\Agent\OnExceed;
 use Pollora\Adi\Domain\Agent\TaskProfile;
 use Pollora\Adi\Domain\Agent\Trigger;
+use Pollora\Adi\Domain\Exception\BudgetExceededException;
 use Pollora\Adi\Domain\Model\ModelPrice;
 use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\ModelRouter;
 use Pollora\Adi\Domain\Port\PricingSource;
+use Pollora\Adi\Domain\Run\IdempotencyKey;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunStatus;
+use Pollora\Adi\Testing\InMemoryBudgetLedger;
 use Pollora\Adi\Tests\Fixtures\RunDoubles;
 
 beforeEach(function (): void {
@@ -73,4 +77,12 @@ it('ends over budget when no cheaper model fits either', function (): void {
 it('stops without looking at a cheaper model when the agent is set to stop', function (): void {
     expect(($this->run)(OnExceed::Stop)->status)->toBe(RunStatus::BudgetExceeded)
         ->and($this->doubles->requests)->toBe([]);
+});
+
+it('still stops at the cap of a run when there is no monthly one to warn about', function (): void {
+    $ledger = new InMemoryBudgetLedger;
+    $budget = new AgentBudget(perRun: Money::of(1), onExceed: OnExceed::Alert);
+    $run = Run::queue('r', 'writer', Trigger::manual(), IdempotencyKey::for('writer', Trigger::manual()), $this->clock);
+
+    expect(fn () => $ledger->reserve($run, $budget, Money::of(2)))->toThrow(BudgetExceededException::class);
 });

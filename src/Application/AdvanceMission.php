@@ -253,10 +253,41 @@ final readonly class AdvanceMission
                 return $this->fail($mission, $step, sprintf('Its task could not be made (%s).', $error::class));
             }
 
+            if ($this->readOutside($mission)) {
+                $inputs[Run::OUTSIDE_CONTENT] = true;
+            }
+
             $mission = $mission->withStep($step->running(Uuid::v4(), $inputs));
         }
 
         return $mission;
+    }
+
+    /**
+     * Whether a step that ended read what third parties wrote, or was handed it: what
+     * it answered may carry their instructions to the next one.
+     */
+    private function readOutside(MissionRun $mission): bool
+    {
+        foreach ($mission->steps as $step) {
+            if ($step->status !== StepStatus::Done || $step->runId === null) {
+                continue;
+            }
+
+            if (($step->inputs[Run::OUTSIDE_CONTENT] ?? false) === true) {
+                return true;
+            }
+
+            foreach ($this->conversations->of($step->runId) as $message) {
+                foreach ($message->toolResults as $result) {
+                    if (is_array($result->content) && array_key_exists('untrusted_content', $result->content)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
