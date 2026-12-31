@@ -129,3 +129,29 @@ it('gives back the reservation of a process that never settled it', function ():
 
     expect(committed($this->agent))->toBe(1_000_000);
 });
+
+it('says once that an envelope reached its alert threshold', function (): void {
+    global $wpdb;
+
+    $alerts = [];
+    $listen = static function (string $scope, ?string $agent, Money $spent, Money $cap) use (&$alerts): void {
+        $alerts[] = [$scope, $agent, $spent->micros, $cap->micros];
+    };
+    add_action(WpdbBudgetLedger::ALERT_HOOK, $listen, 10, 4);
+
+    $agent = 'it-'.bin2hex(random_bytes(6));
+    $ledger = new WpdbBudgetLedger($wpdb, alertPercent: 50);
+    $spend = static function (int $micros) use ($ledger, $agent): void {
+        $reservation = $ledger->reserve(integrationRun($agent), new AgentBudget(perRun: Money::micros(1000), perMonth: Money::micros(1000)), Money::micros($micros));
+        $ledger->debit($reservation, Money::micros($micros));
+    };
+
+    $spend(499);
+    expect($alerts)->toBe([]);
+
+    $spend(100);
+    $spend(100);
+    remove_action(WpdbBudgetLedger::ALERT_HOOK, $listen, 10);
+
+    expect($alerts)->toBe([['agent', $agent, 599, 1000]]);
+});
