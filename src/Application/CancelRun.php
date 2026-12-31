@@ -59,6 +59,32 @@ final readonly class CancelRun
             throw ApprovalException::notAllowed($userId);
         }
 
+        return $this->end($runId, $userId);
+    }
+
+    /**
+     * Whoever asked for a run may stop it, approver or not. The caller has checked that
+     * this person may give tasks.
+     *
+     * @return Run The cancelled run.
+     *
+     * @throws ApprovalException When it is not theirs, over or unknown.
+     */
+    public function cancelOwn(string $runId, int $userId): Run
+    {
+        if (! $this->reviewers->isPerson($userId)) {
+            throw ApprovalException::notAPerson($userId);
+        }
+
+        if ($this->runs->find($runId)?->initiatedBy !== $userId) {
+            throw ApprovalException::runNotCancellable($runId);
+        }
+
+        return $this->end($runId, $userId);
+    }
+
+    private function end(string $runId, int $userId): Run
+    {
         for ($attempt = 0; $attempt < self::ATTEMPTS; $attempt++) {
             $run = $this->runs->find($runId);
 

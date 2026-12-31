@@ -28,6 +28,7 @@ final readonly class MissionRun
         public string $reason = '',
         public int $revision = 0,
         public bool $closed = false,
+        public bool $delegated = false,
     ) {}
 
     public function withStep(StepState $step): self
@@ -169,6 +170,6 @@ final readonly class MissionRun
             $ordered[$id] = $steps[$id];
         }
 
-        return new self($this->id, $this->missionId, $this->label, $ordered, $this->initiatedBy, $this->createdAt, $changedAt, $this->dryRun, $status, $reason, $revision, $this->closed);
+        return new self($this->id, $this->missionId, $this->label, $ordered, $this->initiatedBy, $this->createdAt, $changedAt, $this->dryRun, $status, $reason, $revision, $this->closed, $this->delegated);
     }
 }

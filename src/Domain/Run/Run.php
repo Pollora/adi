@@ -23,6 +23,8 @@ final readonly class Run
      * @param  int  $revision  Which stored version of the run this was read from.
      * @param  bool  $dryRun  Whether it writes nothing, and only proposes its changes. Set when
      *                        queued, for good.
+     * @param  bool  $delegated  Whether an outside assistant asked for it, through adi's
+     *                           abilities. It then draws from the envelope set aside for those.
      */
     private function __construct(
         public string $id,
@@ -39,6 +41,7 @@ final readonly class Run
         public ?string $reason,
         public int $revision = 0,
         public bool $dryRun = false,
+        public bool $delegated = false,
     ) {}
 
     /**
@@ -53,8 +56,9 @@ final readonly class Run
         array $inputs = [],
         ?int $initiatedBy = null,
         bool $dryRun = false,
+        bool $delegated = false,
     ): self {
-        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, RunStatus::Queued, Money::zero(), 0, $at, $at, null, 0, $dryRun);
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, RunStatus::Queued, Money::zero(), 0, $at, $at, null, 0, $dryRun, $delegated);
     }
 
     /**
@@ -77,8 +81,9 @@ final readonly class Run
         ?string $reason,
         int $revision = 0,
         bool $dryRun = false,
+        bool $delegated = false,
     ): self {
-        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason, $revision, $dryRun);
+        return new self($id, $agentId, $trigger, $key, $inputs, $initiatedBy, $status, $cost, $steps, $queuedAt, $changedAt, $reason, $revision, $dryRun, $delegated);
     }
 
     /**
@@ -86,7 +91,7 @@ final readonly class Run
      */
     public function atRevision(int $revision): self
     {
-        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $this->status, $this->cost, $this->steps, $this->queuedAt, $this->changedAt, $this->reason, $revision, $this->dryRun);
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $this->status, $this->cost, $this->steps, $this->queuedAt, $this->changedAt, $this->reason, $revision, $this->dryRun, $this->delegated);
     }
 
     /**
@@ -137,6 +142,6 @@ final readonly class Run
      */
     private function with(RunStatus $status, Money $cost, int $steps, DateTimeImmutable $at, ?string $reason): self
     {
-        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason, $this->revision, $this->dryRun);
+        return new self($this->id, $this->agentId, $this->trigger, $this->key, $this->inputs, $this->initiatedBy, $status, $cost, $steps, $this->queuedAt, $at, $reason, $this->revision, $this->dryRun, $this->delegated);
     }
 }

@@ -308,6 +308,7 @@ final readonly class RestApi
             'agent' => $run->agentId,
             'status' => $run->status->value,
             'dry_run' => $run->dryRun,
+            'delegated' => $run->delegated,
             'trigger' => ['type' => $run->trigger->type->value, 'name' => $run->trigger->name],
             'initiated_by' => $run->initiatedBy,
             'cost_micros' => $run->cost->micros,

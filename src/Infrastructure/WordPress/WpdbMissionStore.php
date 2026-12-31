@@ -176,6 +176,7 @@ final readonly class WpdbMissionStore implements MissionStore
             'label' => $run->label,
             'by' => $run->initiatedBy,
             'dry_run' => $run->dryRun,
+            'delegated' => $run->delegated,
             'reason' => $run->reason,
             'steps' => array_values(array_map(static fn (StepState $step): array => [
                 'id' => $step->id,
@@ -235,6 +236,7 @@ final readonly class WpdbMissionStore implements MissionStore
                 (string) $data['reason'],
                 (int) $row['revision'],
                 (bool) $row['closed'],
+                delegated: (bool) ($data['delegated'] ?? false),
             );
         } catch (Throwable $error) {
             throw MissionException::storage($error::class);

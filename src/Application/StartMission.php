@@ -43,11 +43,12 @@ final readonly class StartMission
 
     /**
      * @param  int|null  $initiatedBy  Whose rights bound every run of the mission.
+     * @param  bool  $delegated  See Run.
      *
      * @throws MissionException
      * @throws AgentStoppedException When one of its agents is missing, off or stopped.
      */
-    public function start(string $missionId, ?int $initiatedBy = null, bool $dryRun = false): MissionRun
+    public function start(string $missionId, ?int $initiatedBy = null, bool $dryRun = false, bool $delegated = false): MissionRun
     {
         $mission = $this->missions->get($missionId) ?? throw MissionException::unknown($missionId);
 
@@ -68,6 +69,7 @@ final readonly class StartMission
             $now,
             $now,
             $dryRun,
+            delegated: $delegated,
         );
 
         $this->store->add($run);

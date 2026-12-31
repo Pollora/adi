@@ -70,6 +70,25 @@ final readonly class DecideMission
     }
 
     /**
+     * Whoever started a mission may stop it, approver or not. The caller has checked
+     * that this person may give tasks.
+     *
+     * @throws MissionException When it is not theirs, over or unknown.
+     */
+    public function cancelOwn(string $id, int $userId): MissionRun
+    {
+        if (! $this->reviewers->isPerson($userId)) {
+            throw MissionException::notAllowed();
+        }
+
+        if ($this->store->find($id)?->initiatedBy !== $userId) {
+            throw MissionException::unknownRun($id);
+        }
+
+        return $this->change($id, static fn (MissionRun $mission): MissionRun => $mission->ended(MissionStatus::Cancelled, 'Cancelled by a person.', new DateTimeImmutable));
+    }
+
+    /**
      * @param  callable(MissionRun): MissionRun  $change
      */
     private function change(string $id, callable $change): MissionRun
