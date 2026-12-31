@@ -14,7 +14,7 @@ use wpdb;
  */
 final class LedgerSchema
 {
-    private const string VERSION = '2';
+    private const string VERSION = '3';
 
     private const string VERSION_OPTION = 'pollora_adi_ledger_version';
 
@@ -69,8 +69,20 @@ final class LedgerSchema
             $collate,
         ));
 
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                bucket varchar(191) NOT NULL,
+                minute bigint(20) unsigned NOT NULL,
+                calls int(10) unsigned NOT NULL DEFAULT 0,
+                PRIMARY KEY  (bucket),
+                KEY minute (minute)
+            ) ENGINE=InnoDB %s;',
+            $this->rates(),
+            $collate,
+        ));
+
         // dbDelta() reports nothing on failure: look for the tables before recording that they are there.
-        foreach ([$this->budgets(), $this->ledger()] as $table) {
+        foreach ([$this->budgets(), $this->ledger(), $this->rates()] as $table) {
             if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
                 throw BudgetLedgerException::missingTable($table);
             }
@@ -85,6 +97,14 @@ final class LedgerSchema
     public function budgets(): string
     {
         return $this->database->prefix.'adi_budgets';
+    }
+
+    /**
+     * Table of the calls counted per minute, prefixed for this site.
+     */
+    public function rates(): string
+    {
+        return $this->database->prefix.'adi_rates';
     }
 
     /**

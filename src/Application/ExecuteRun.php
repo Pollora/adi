@@ -25,6 +25,7 @@ use Pollora\Adi\Domain\Model\ModelResponse;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\ApprovalStore;
 use Pollora\Adi\Domain\Port\BudgetLedger;
+use Pollora\Adi\Domain\Port\CallRate;
 use Pollora\Adi\Domain\Port\ConversationStore;
 use Pollora\Adi\Domain\Port\KillSwitch;
 use Pollora\Adi\Domain\Port\ModelGateway;
@@ -76,6 +77,7 @@ final readonly class ExecuteRun
      * @param  (Closure(): DateTimeImmutable)|null  $now  The clock.
      * @param  (Closure(int): void)|null  $wait  Waits some seconds before another attempt.
      * @param  LinkPolicy  $links  Which links a model may write: by default, only those the run was given.
+     * @param  CallRate|null  $rate  How often models may be called; no cap when null.
      */
     public function __construct(
         private AgentRegistry $agents,
@@ -93,6 +95,7 @@ final readonly class ExecuteRun
         ?Closure $now = null,
         ?Closure $wait = null,
         private LinkPolicy $links = new LinkPolicy,
+        private ?CallRate $rate = null,
     ) {
         $this->estimator = new CostEstimator($prices);
         $this->now = $now ?? static fn (): DateTimeImmutable => new DateTimeImmutable;
@@ -293,6 +296,8 @@ final readonly class ExecuteRun
                     throw RunEnded::failed('The conversation grew past its context limit.');
                 }
 
+                $this->paced($run, $deadline);
+
                 try {
                     // One reservation per attempt: the ledger books one cost on each.
                     $reservation = $this->ledger->reserve($run, $agent->budget, $this->estimator->estimate($request));
@@ -374,6 +379,24 @@ final readonly class ExecuteRun
         }
 
         throw $overBudget === null ? RunEnded::failed($failure) : RunEnded::overBudget($overBudget);
+    }
+
+    /**
+     * Wait for the rate caps to leave room for one more call. A run that would wait past
+     * its time limit ends.
+     *
+     * @throws RunEnded
+     */
+    private function paced(Run $run, int $deadline): void
+    {
+        while (($seconds = $this->rate?->take($run->agentId) ?? 0) > 0) {
+            if ($seconds >= $this->left($deadline)) {
+                throw RunEnded::timedOut();
+            }
+
+            ($this->wait)($seconds);
+            $this->allowed($run->id);
+        }
     }
 
     /**
