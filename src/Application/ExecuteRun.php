@@ -8,7 +8,9 @@ use Closure;
 use DateTimeImmutable;
 use Pollora\Adi\AgentRegistry;
 use Pollora\Adi\Domain\Agent\AgentDefinition;
+use Pollora\Adi\Domain\Agent\OnExceed;
 use Pollora\Adi\Domain\Agent\SecurityMode;
+use Pollora\Adi\Domain\Agent\TaskProfile;
 use Pollora\Adi\Domain\Approval\Approval;
 use Pollora\Adi\Domain\Budget\CostEstimator;
 use Pollora\Adi\Domain\Budget\Reservation;
@@ -266,8 +268,12 @@ final readonly class ExecuteRun
     private function ask(Run $run, AgentDefinition $agent, array $models, array $messages, array $tools, int $deadline): ModelResponse
     {
         $failure = 'No configured model has a price.';
+        // Why the last model tried was not called, when the budget is the reason.
+        $overBudget = null;
+        $downgraded = false;
 
-        foreach ($models as $model) {
+        while ($models !== []) {
+            $model = array_shift($models);
             $price = $this->prices->priceOf($model);
 
             if (! $price instanceof ModelPrice) {
@@ -287,9 +293,21 @@ final readonly class ExecuteRun
                     // One reservation per attempt: the ledger books one cost on each.
                     $reservation = $this->ledger->reserve($run, $agent->budget, $this->estimator->estimate($request));
                 } catch (BudgetExceededException $exceeded) {
-                    throw RunEnded::overBudget($exceeded->getMessage());
+                    if ($agent->budget->onExceed !== OnExceed::Downgrade) {
+                        throw RunEnded::overBudget($exceeded->getMessage());
+                    }
+
+                    $overBudget = $exceeded->getMessage();
+
+                    if (! $downgraded) {
+                        $downgraded = true;
+                        $models = $this->cheaper($agent->profile);
+                    }
+
+                    break;
                 }
 
+                $overBudget = null;
                 $cost = null;
                 $booked = false;
 
@@ -351,7 +369,24 @@ final readonly class ExecuteRun
             }
         }
 
-        throw RunEnded::failed($failure);
+        throw $overBudget === null ? RunEnded::failed($failure) : RunEnded::overBudget($overBudget);
+    }
+
+    /**
+     * The models of the tiers below the one the task asks for, the nearest first. Each
+     * list keeps the rules of the profile, such as where its data may go.
+     *
+     * @return list<ModelRef>
+     */
+    private function cheaper(TaskProfile $profile): array
+    {
+        $models = [];
+
+        for ($tier = $profile->tier->lower(); $tier !== null; $tier = $tier->lower()) {
+            array_push($models, ...$this->router->candidates(new TaskProfile($tier, $profile->sensitivity, $profile->vision, $profile->minContextTokens, $profile->interactive)));
+        }
+
+        return $models;
     }
 
     /**
@@ -532,6 +567,12 @@ final readonly class ExecuteRun
      */
     private function affordable(Run $run, AgentDefinition $agent, array $models, array $messages, array $tools, int $deadline): void
     {
+        if ($agent->budget->onExceed === OnExceed::Downgrade) {
+            array_push($models, ...$this->cheaper($agent->profile));
+        }
+
+        $overBudget = null;
+
         foreach ($models as $model) {
             if (! $this->prices->priceOf($model) instanceof ModelPrice) {
                 continue;
@@ -541,14 +582,18 @@ final readonly class ExecuteRun
 
             try {
                 $this->release($this->ledger->reserve($run, $agent->budget, $this->estimator->estimate($request)));
-            } catch (BudgetExceededException $exceeded) {
-                throw RunEnded::overBudget($exceeded->getMessage());
-            }
 
-            return;
+                return;
+            } catch (BudgetExceededException $exceeded) {
+                $overBudget = $exceeded->getMessage();
+
+                if ($agent->budget->onExceed !== OnExceed::Downgrade) {
+                    break;
+                }
+            }
         }
 
-        throw RunEnded::failed('No configured model has a price.');
+        throw $overBudget === null ? RunEnded::failed('No configured model has a price.') : RunEnded::overBudget($overBudget);
     }
 
     /**
