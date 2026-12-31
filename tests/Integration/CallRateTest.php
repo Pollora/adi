@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use Pollora\Adi\Infrastructure\WordPress\LedgerSchema;
+use Pollora\Adi\Infrastructure\WordPress\RateSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpdbCallRate;
 
 beforeEach(function (): void {
     global $wpdb;
 
-    (new LedgerSchema($wpdb))->install();
-    $wpdb->query($wpdb->prepare('DELETE FROM %i', (new LedgerSchema($wpdb))->rates()));
+    (new RateSchema($wpdb))->install();
+    $wpdb->query($wpdb->prepare('DELETE FROM %i', (new RateSchema($wpdb))->table()));
 });
 
 it('counts the calls of a minute, of an agent and of the site, and starts again the next one', function (): void {

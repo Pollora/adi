@@ -22,7 +22,7 @@ final class WpdbCallRate implements CallRate
     /** @var Closure(): int */
     private readonly Closure $now;
 
-    private readonly LedgerSchema $schema;
+    private readonly RateSchema $schema;
 
     /**
      * @param  int|null  $perAgent  Calls an agent may make in a minute; no cap when null.
@@ -36,7 +36,7 @@ final class WpdbCallRate implements CallRate
         ?Closure $now = null,
     ) {
         $this->now = $now ?? time(...);
-        $this->schema = new LedgerSchema($database);
+        $this->schema = new RateSchema($database);
     }
 
     /**
@@ -57,7 +57,7 @@ final class WpdbCallRate implements CallRate
         if (! $this->count("site:{$minute}", $this->perSite, $minute)) {
             // Not made: it must not count against the agent either.
             if ($this->perAgent !== null) {
-                $this->write('UPDATE %i SET calls = calls - 1 WHERE bucket = %s AND calls > 0', $this->schema->rates(), $agent);
+                $this->write('UPDATE %i SET calls = calls - 1 WHERE bucket = %s AND calls > 0', $this->schema->table(), $agent);
             }
 
             return 60 - $now % 60;
@@ -75,11 +75,11 @@ final class WpdbCallRate implements CallRate
             return true;
         }
 
-        if ($this->write('INSERT IGNORE INTO %i (bucket, minute) VALUES (%s, %d)', $this->schema->rates(), $bucket, $minute) === 1) {
-            $this->write('DELETE FROM %i WHERE minute < %d', $this->schema->rates(), $minute - 1);
+        if ($this->write('INSERT IGNORE INTO %i (bucket, minute) VALUES (%s, %d)', $this->schema->table(), $bucket, $minute) === 1) {
+            $this->write('DELETE FROM %i WHERE minute < %d', $this->schema->table(), $minute - 1);
         }
 
-        return $this->write('UPDATE %i SET calls = calls + 1 WHERE bucket = %s AND calls < %d', $this->schema->rates(), $bucket, $cap) === 1;
+        return $this->write('UPDATE %i SET calls = calls + 1 WHERE bucket = %s AND calls < %d', $this->schema->table(), $bucket, $cap) === 1;
     }
 
     /**

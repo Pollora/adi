@@ -120,7 +120,7 @@ add_action('adi/budget/alert', function (string $scope, ?string $agentId, Money 
 
 ### Calls per minute
 
-`WpdbCallRate` caps how often models are called, 30 times a minute for an agent and 60 for the site unless told otherwise. Give it to `ExecuteRun` as `rate`: a run waits for the next minute, and ends when that would take it past its time limit.
+`WpdbCallRate` caps how often models are called, 30 times a minute for an agent and 60 for the site unless told otherwise. Install its table with `RateSchema` when your code boots, and give it to `ExecuteRun` as `rate`: a run waits for the next minute, and ends when that would take it past its time limit.
 
 ## Storing runs
 
