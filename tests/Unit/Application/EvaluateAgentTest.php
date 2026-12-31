@@ -13,6 +13,7 @@ use Pollora\Adi\Domain\Evaluation\Expectation;
 use Pollora\Adi\Domain\Evaluation\Outcome;
 use Pollora\Adi\Domain\Model\ModelRef;
 use Pollora\Adi\Domain\Model\ModelRequest;
+use Pollora\Adi\Domain\Model\ModelResponse;
 use Pollora\Adi\Domain\Money;
 use Pollora\Adi\Domain\Port\EvaluationStore;
 use Pollora\Adi\Domain\Port\Simulation;
