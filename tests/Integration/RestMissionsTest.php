@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Pollora\Adi\Application\UndoMission;
 use Pollora\Adi\Domain\Access\Capability;
+use Pollora\Adi\Domain\Run\RunEvent;
+use Pollora\Adi\Domain\Run\RunEventType;
 use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
 use Pollora\Adi\Infrastructure\WordPress\Capabilities;
 use Pollora\Adi\Infrastructure\WordPress\MissionSchema;
@@ -11,6 +13,7 @@ use Pollora\Adi\Infrastructure\WordPress\RestMissions;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
 use Pollora\Adi\Infrastructure\WordPress\WpdbChangesetStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
+use Pollora\Adi\Infrastructure\WordPress\WpdbRunJournal;
 
 require_once __DIR__.'/mission.php';
 require_once __DIR__.'/undo.php';
@@ -39,6 +42,7 @@ beforeEach(function (): void {
         static fn () => $site->start,
         static fn () => $site->decide,
         static fn () => new UndoMission($site->store, $site->runs, new WpdbChangesetStore($wpdb), new AgentAccount, undoRun()),
+        journal: new WpdbRunJournal($wpdb),
     ))->register();
     rest_get_server();
 
@@ -143,4 +147,27 @@ it('says an agent of a mission is stopped rather than starting it', function ():
     } finally {
         $switch->resume('two');
     }
+});
+
+it('says which actions of a step failed, and why to approvers only', function (): void {
+    global $wpdb;
+
+    $site = $this->site;
+    ($this->as)(Capability::View->value, Capability::RunTasks->value);
+    $id = ($this->call)('POST', '/missions/digest/start')->get_data()['id'];
+    $site->workflow->drive($id);
+    $runId = $site->end($id, 'left');
+    $journal = new WpdbRunJournal($wpdb);
+    $journal->record(new RunEvent($runId, RunEventType::ToolCalled, new DateTimeImmutable, ['ability' => 'it/gone', 'error' => 'Not allowed.']));
+    $journal->record(new RunEvent($runId, RunEventType::ToolCalled, new DateTimeImmutable, ['ability' => 'it/gone', 'content' => 'done']));
+    // As kept once its content is erased.
+    $journal->record(new RunEvent($runId, RunEventType::ToolCalled, new DateTimeImmutable, ['ability' => 'it/erased', 'failed' => true]));
+
+    $looking = ($this->call)('GET', '/mission-runs/'.$id)->get_data()['steps'];
+    ($this->as)(Capability::View->value, Capability::Approve->value);
+    $approving = ($this->call)('GET', '/mission-runs/'.$id)->get_data()['steps'];
+
+    expect($looking[0]['failures'])->toBe([['ability' => 'it/gone', 'label' => 'it/gone'], ['ability' => 'it/erased', 'label' => 'it/erased']])
+        ->and($approving[0]['failures'][0])->toBe(['ability' => 'it/gone', 'label' => 'it/gone', 'error' => 'Not allowed.'])
+        ->and($looking[1]['failures'])->toBe([]);
 });

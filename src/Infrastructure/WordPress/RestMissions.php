@@ -18,8 +18,10 @@ use Pollora\Adi\Domain\Mission\MissionRun;
 use Pollora\Adi\Domain\Mission\MissionStep;
 use Pollora\Adi\Domain\Mission\StepState;
 use Pollora\Adi\Domain\Port\MissionStore;
+use Pollora\Adi\Domain\Port\RunJournal;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\Run;
+use Pollora\Adi\Domain\Run\RunEventType;
 use Pollora\Adi\Infrastructure\Missions\MermaidDiagram;
 use Pollora\Adi\MissionRegistry;
 use WP_Error;
@@ -49,6 +51,7 @@ final class RestMissions
      * @param  Closure(): DecideMission  $decide
      * @param  Closure(): UndoMission  $undo
      * @param  bool  $redacted  As the retention of the runs: no content is then shown.
+     * @param  RunJournal|null  $journal  To say which actions of a step failed; without it, none are said to have.
      */
     public function __construct(
         private readonly MissionRegistry $missions,
@@ -60,6 +63,7 @@ final class RestMissions
         private readonly bool $redacted = false,
         private readonly bool $applicationPasswordsMayDecide = false,
         private readonly AgentAccount $account = new AgentAccount,
+        private readonly ?RunJournal $journal = null,
     ) {
         $this->route = new RestRoute($account);
         $this->diagram = new MermaidDiagram;
@@ -208,6 +212,8 @@ final class RestMissions
                 'status' => $step->status->value,
                 'run' => $run instanceof Run ? ['id' => $run->id, 'status' => $run->status->value, 'cost_micros' => $run->cost->micros] : null,
                 'decided_by' => $step->decidedBy,
+                // A run that ends well may still have failed to do something.
+                'failures' => $run instanceof Run ? $this->failures($run->id, $approver) : [],
             ];
 
             if ($approver) {
@@ -220,6 +226,37 @@ final class RestMissions
 
         return new WP_REST_Response($this->summary($mission) + ['steps' => $steps, 'diagram' => $this->diagram->of(array_values($mission->steps))]
             + ($approver ? ['reason' => $mission->reason] : []));
+    }
+
+    /**
+     * The actions of a run that did not happen. Why is content: for approvers only,
+     * and not on a redacted site.
+     *
+     * @return list<array{ability: string, label: string, error?: string}>
+     */
+    private function failures(string $runId, bool $approver): array
+    {
+        $failures = [];
+
+        foreach ($this->journal?->of($runId) ?? [] as $event) {
+            $error = $event->details['error'] ?? null;
+
+            if ($event->type !== RunEventType::ToolCalled || ($error === null && ! isset($event->details['failed']))) {
+                continue;
+            }
+
+            $name = is_string($event->details['ability'] ?? null) ? $event->details['ability'] : '';
+            $ability = wp_has_ability($name) ? wp_get_ability($name) : null;
+            $failure = ['ability' => $name, 'label' => $ability?->get_label() ?? $name];
+
+            if ($approver && ! $this->redacted && is_string($error)) {
+                $failure['error'] = $error;
+            }
+
+            $failures[] = $failure;
+        }
+
+        return $failures;
     }
 
     /**
