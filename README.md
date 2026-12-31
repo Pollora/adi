@@ -118,6 +118,10 @@ add_action('adi/budget/alert', function (string $scope, ?string $agentId, Money 
 }, 10, 4);
 ```
 
+### Calls per minute
+
+`WpdbCallRate` caps how often models are called, 30 times a minute for an agent and 60 for the site unless told otherwise. Install its table with `RateSchema` when your code boots, and give it to `ExecuteRun` as `rate`: a run waits for the next minute, and ends when that would take it past its time limit.
+
 ## Storing runs
 
 `WpdbRunStore`, `WpdbRunJournal`, `WpdbConversationStore` and `WpdbApprovalStore` keep the state of each run, what happened during it, what was said and what was approved, in four tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. What they hold is erased after a while (see below).
