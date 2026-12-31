@@ -111,7 +111,15 @@ global $wpdb;
 (new RunSchema($wpdb))->install(); // when your code boots: an update does not fire activation
 ```
 
-### Watching runs
+### Figures and suggestions
+
+`GET /adi/v1/insights` (`adi_view`) gives, for each agent and model over 90 days: runs, calls and failed calls, approvals decided and approved as asked, average cost and time at work. Dry runs are left out. From 20 cases it suggests a smaller or larger tier, or names a model that often fails. It only reads: nothing changes what an agent uses.
+
+```php
+(new RestInsights(Adi::agents(), fn () => new ModelInsights(new WpdbRunFacts($wpdb)), $settings->tiers(...)))->register();
+```
+
+## Watching runs
 
 `ObservedRunJournal` stores each fact, then tells observers. With `HookObserver`, each one is a WordPress action, `pollora/adi/<type>`, that receives the `RunEvent`: `status_changed`, `model_called`, `tool_started`, `tool_called`, `approval_requested`, `approval_decided` and `changeset_applied`.
 
