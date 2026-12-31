@@ -82,6 +82,11 @@ if (! class_exists('WP_Ability')) {
             return $input;
         }
 
+        public function validate_input(mixed $input = null): mixed
+        {
+            return true;
+        }
+
         public function check_permissions(mixed $input = null): mixed
         {
             return ($this->permission)($input);
