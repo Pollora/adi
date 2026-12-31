@@ -169,5 +169,6 @@ it('says which actions of a step failed, and why to approvers only', function ()
 
     expect($looking[0]['failures'])->toBe([['ability' => 'it/gone', 'label' => 'it/gone'], ['ability' => 'it/erased', 'label' => 'it/erased']])
         ->and($approving[0]['failures'][0])->toBe(['ability' => 'it/gone', 'label' => 'it/gone', 'error' => 'Not allowed.'])
-        ->and($looking[1]['failures'])->toBe([]);
+        ->and($looking[1]['failures'])->toBe([])
+        ->and(($this->call)('GET', '/mission-runs')->get_data()[0]['failed_actions'])->toBe(2);
 });
