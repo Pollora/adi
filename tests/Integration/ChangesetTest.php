@@ -189,6 +189,19 @@ it('writes down a write it cannot foresee, and that it cannot be undone', functi
         ->and($recorded->reversible())->toBeFalse();
 });
 
+it('writes nothing down for a write refused before it runs', function (Closure $arguments, string $why): void {
+    $call = new ToolCall('call-1', $this->plain, $arguments($this->post));
+    $result = (new AbilityToolGateway($this->agents))->execute($call, $this->run);
+
+    // A change there would stand for a write that cannot be undone, and hold back the undo of others.
+    expect($result->error)->toContain($why)
+        ->and($this->ran)->toBe(0)
+        ->and($this->store->of($this->run->id))->toBe([]);
+})->with([
+    'not allowed' => [static fn (): array => ['id' => (int) wp_insert_post(['post_title' => 'Theirs', 'post_status' => 'private', 'post_type' => 'page']), 'title' => 'After'], 'not allowed'],
+    'invalid input' => [static fn (int $post): array => ['id' => $post], 'title'],
+]);
+
 it('keeps apart two calls the provider gave no identifier, by their place', function (): void {
     $gateway = new AbilityToolGateway($this->agents);
 
