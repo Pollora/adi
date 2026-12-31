@@ -101,6 +101,14 @@ $ledger = new WpdbBudgetLedger($wpdb, $budgets->siteCap());
 ))->register(); // GET and POST adi/v1/budgets, for adi_manage_budgets
 ```
 
+The first debit of a month that takes the site, an agent or the work of outside assistants to the alert threshold of its cap (80 % unless set otherwise) fires `adi/budget/alert`, once, after the debit is committed:
+
+```php
+add_action('adi/budget/alert', function (string $scope, ?string $agentId, Money $spent, Money $cap): void {
+    // $scope is `site`, `agent` or `delegated`.
+}, 10, 4);
+```
+
 ## Storing runs
 
 `WpdbRunStore`, `WpdbRunJournal`, `WpdbConversationStore` and `WpdbApprovalStore` keep the state of each run, what happened during it, what was said and what was approved, in four tables that `RunSchema` creates. The database arbitrates between processes: one idempotency key holds one run, a run is changed only by a writer who read its latest version, and a place in a conversation is written once. What they hold is erased after a while (see below).

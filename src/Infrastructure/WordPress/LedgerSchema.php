@@ -14,7 +14,7 @@ use wpdb;
  */
 final class LedgerSchema
 {
-    private const string VERSION = '1';
+    private const string VERSION = '2';
 
     private const string VERSION_OPTION = 'pollora_adi_ledger_version';
 
@@ -44,6 +44,8 @@ final class LedgerSchema
                 spent bigint(20) unsigned NOT NULL DEFAULT 0,
                 reserved bigint(20) unsigned NOT NULL DEFAULT 0,
                 revision bigint(20) unsigned NOT NULL DEFAULT 0,
+                cap bigint(20) unsigned DEFAULT NULL,
+                alerted tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY  (envelope)
             ) ENGINE=InnoDB %s;',
             $this->budgets(),
