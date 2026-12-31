@@ -26,6 +26,7 @@ use Pollora\Adi\Domain\Tool\ToolResult;
 use Throwable;
 use WP_Ability;
 use WP_Error;
+use WP_Post;
 use WP_User;
 
 /**
@@ -71,6 +72,15 @@ final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetAp
     private const array HIDDEN_STATUSES = ['', 'auto-draft', 'draft', 'inherit', 'pending', 'trash'];
 
     private const string CHANGED = 'What it would change is not what was proposed: the site changed since the simulation, or an earlier change did. Simulate again.';
+
+    private const string WOULD_FILTER = 'Saving this would also remove content the call does not change, because the agent user may not save unfiltered HTML. Nothing was done: a person has to edit it.';
+
+    /** The columns WordPress filters on save, with the other names an ability may give them. */
+    private const array FILTERED_FIELDS = [
+        'post_title' => ['title'],
+        'post_content' => ['content', 'description'],
+        'post_excerpt' => ['excerpt', 'caption'],
+    ];
 
     private const string NOT_SIMULABLE = 'This call cannot be simulated, since it could not be undone. Nothing was done.';
 
@@ -772,7 +782,58 @@ final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetAp
         assert(is_callable($preview));
         $planned = $preview($prepared);
 
-        return $planned instanceof WP_Error ? $planned : $this->changes($planned);
+        if ($planned instanceof WP_Error) {
+            return $planned;
+        }
+
+        $changes = $this->changes($planned);
+
+        if (array_filter($changes ?? [], $this->losesUntouchedContent(...)) !== []) {
+            return self::WOULD_FILTER;
+        }
+
+        return $changes;
+    }
+
+    /**
+     * Whether saving a post for this change would strip HTML from a field it leaves alone.
+     *
+     * WordPress filters every column of a post saved by a user without unfiltered_html:
+     * an embed an administrator wrote would be lost, unseen in the preview and not
+     * brought back by undoing, which knows only the fields of the change.
+     */
+    private function losesUntouchedContent(Change $change): bool
+    {
+        if (! in_array($change->type, ['post', 'page', 'attachment', 'media'], true) || $change->objectId === null || $change->after === null || ! function_exists('sanitize_post_field') || current_user_can('unfiltered_html')) {
+            return false;
+        }
+
+        $post = get_post((int) $change->objectId);
+
+        if (! $post instanceof WP_Post) {
+            return false;
+        }
+
+        foreach (self::FILTERED_FIELDS as $field => $aliases) {
+            if (array_intersect_key($change->after, array_flip([$field, ...$aliases])) !== []) {
+                continue;
+            }
+
+            $stored = (string) $post->{$field};
+            $saved = wp_unslash(sanitize_post_field($field, wp_slash($stored), $post->ID, 'db'));
+
+            if (! is_string($saved) || $this->markup($saved) !== $this->markup($stored)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** HTML without what filtering rewrites and keeps: entities, and spacing inside tags. */
+    private function markup(string $html): string
+    {
+        return (string) preg_replace('~\s*/?>~', '>', html_entity_decode($html, ENT_QUOTES | ENT_HTML5));
     }
 
     /**
