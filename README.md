@@ -331,6 +331,8 @@ public function restore(string $type, string $id, ?array $before): true|WP_Error
 
 **A write ability without these methods cannot be undone, and always waits for a person**, whatever the policy. So does one without `restore`, or whose `restorable()` says no: its changes are written down as final. So does a destructive one. Its changeset only says that it was called, and with what. A call that `preview()` marks `reversible: false` is refused when its ability declares that it merely writes: declare it destructive. `WpdbChangesetStore` reads the changes of a run; undoing them is not there yet.
 
+A write to a post is refused when saving it would also strip HTML from a field the call leaves alone: that happens when the agent user, or whoever asked for the run, may not save unfiltered HTML, and the post holds an embed or a script someone who may wrote.
+
 ## Dry runs
 
 A dry run reads as usual and writes nothing: each write is kept as a pending change, with what the object holds and what it would hold, and nobody is asked to approve. An agent declared with `#[DryRun]` or `dryRun()` only ever simulates; any other can be asked to, per task:
