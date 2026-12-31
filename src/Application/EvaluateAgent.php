@@ -19,6 +19,7 @@ use Pollora\Adi\Domain\Evaluation\EvaluationReport;
 use Pollora\Adi\Domain\Evaluation\Expectation;
 use Pollora\Adi\Domain\Evaluation\ExpectationType;
 use Pollora\Adi\Domain\Evaluation\Outcome;
+use Pollora\Adi\Domain\Exception\EvaluationException;
 use Pollora\Adi\Domain\Model\Message;
 use Pollora\Adi\Domain\Model\MessageRole;
 use Pollora\Adi\Domain\Model\ModelRef;
@@ -143,9 +144,9 @@ final readonly class EvaluateAgent
      */
     private function carry(string $agentId, string $dataset, array $inputs, string $occurrence, ?ModelRef $model, ?int $initiatedBy): Run
     {
-        $queued = $this->start->start($agentId, Trigger::evaluation($dataset), $inputs, $initiatedBy, '', $occurrence, true);
-        // The occurrence is new each time: there is no earlier run to be given back.
-        assert($queued instanceof Run);
+        // The occurrence is new each time: no run of the same work can be there already.
+        $queued = $this->start->start($agentId, Trigger::evaluation($dataset), $inputs, $initiatedBy, '', $occurrence, true)
+            ?? throw EvaluationException::notQueued($agentId);
         ($this->execute)($model)->execute($queued->id);
         $run = $this->runs->find($queued->id) ?? $queued;
 

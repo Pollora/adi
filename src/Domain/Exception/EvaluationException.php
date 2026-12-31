@@ -41,6 +41,11 @@ final class EvaluationException extends RuntimeException
         return new self(sprintf('No configured model may do the task of agent "%s": name one.', $agentId));
     }
 
+    public static function notQueued(string $agentId): self
+    {
+        return new self(sprintf('A case of agent "%s" could not be queued.', $agentId));
+    }
+
     public static function readFailed(string $why): self
     {
         return new self('The reports could not be read: '.$why);
