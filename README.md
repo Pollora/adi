@@ -80,6 +80,15 @@ $prices = new ConfiguredPricingSource(['anthropic/some-model' => ['input' => 3, 
 $reservation = $ledger->reserve($run, $budget, (new CostEstimator($prices))->estimate($request));
 ```
 
+`#[Budget]`'s `onExceed` says what happens when a cap is reached:
+
+| `OnExceed` | What the run does |
+|---|---|
+| `Stop` (default) | It ends, over budget |
+| `Downgrade` | It carries on with a model of a lower tier the data may still go to, and ends when none fits |
+| `Alert` | It goes past the caps of the agent and of the run; those of the site and of outside assistants still stop it |
+| `Ask` | Not available yet: it stops |
+
 Prices are per million tokens, in the currency of the budgets. A model with no price is refused. A reservation nobody settles is given back after an hour. Do not call the ledger inside a database transaction of yours: MySQL would commit it.
 
 The integration suite needs a WordPress on MySQL: `WP_PATH=/path/to/wordpress composer test:integration`.

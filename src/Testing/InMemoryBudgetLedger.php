@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pollora\Adi\Testing;
 
 use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Agent\OnExceed;
 use Pollora\Adi\Domain\Budget\Reservation;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
 use Pollora\Adi\Domain\Money;
@@ -33,7 +34,8 @@ final class InMemoryBudgetLedger implements BudgetLedger
         foreach ([[$budget->perRun, $this->runs[$run->id] ?? 0, 'run', $run->id], [$budget->perMonth, $this->agents[$run->agentId] ?? 0, 'agent', $run->agentId]] as [$cap, $spent, $level, $key]) {
             $committed = $spent + $this->held($level, $key);
 
-            if ($cap instanceof Money && $committed + $amount->micros > $cap->micros) {
+            // An agent set to warn goes past its own caps, as with the real ledger.
+            if ($budget->onExceed !== OnExceed::Alert && $cap instanceof Money && $committed + $amount->micros > $cap->micros) {
                 throw BudgetExceededException::for($run->id, $amount, $cap->minus(Money::micros($committed)));
             }
         }

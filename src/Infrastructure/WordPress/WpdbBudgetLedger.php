@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Pollora\Adi\Application\EffectiveBudgets;
 use Pollora\Adi\Domain\Agent\AgentBudget;
+use Pollora\Adi\Domain\Agent\OnExceed;
 use Pollora\Adi\Domain\Budget\Reservation;
 use Pollora\Adi\Domain\Budget\Spending;
 use Pollora\Adi\Domain\Exception\BudgetExceededException;
@@ -90,18 +91,21 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
             $caps[$this->delegatedEnvelope()] = $this->delegatedMonthly;
         }
 
+        // An agent set to warn goes past its own caps; those of the site still stop it.
+        $warnOnly = $budget->onExceed === OnExceed::Alert ? [$this->agentEnvelope($run->agentId), "run:{$run->id}"] : [];
+
         // Outside the transaction: inside it, two runs creating the same row would deadlock.
         foreach (array_keys($caps) as $envelope) {
             $this->write('INSERT IGNORE INTO %i (envelope) VALUES (%s)', $this->schema->budgets(), $envelope);
         }
 
         $reservation = new Reservation(wp_generate_uuid4(), $run->id, $amount);
-        $left = $this->setAside($reservation, $caps);
+        $left = $this->setAside($reservation, $caps, $warnOnly);
 
         if ($left instanceof Money) {
             // What is missing may be held by reservations nobody will ever settle.
             $this->releaseExpired();
-            $left = $this->setAside($reservation, $caps);
+            $left = $this->setAside($reservation, $caps, $warnOnly);
         }
 
         if ($left instanceof Money) {
@@ -329,18 +333,21 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
      * Take the amount from every envelope, or from none.
      *
      * @param  array<string, Money|null>  $caps  Cap of each envelope, in the order they are locked.
+     * @param  list<string>  $warnOnly  Envelopes whose cap is kept for the alert and refuses nothing.
      * @return Money|null What is left in the envelope that refused, or null once reserved.
      *
      * @throws BudgetLedgerException
      */
-    private function setAside(Reservation $reservation, array $caps): ?Money
+    private function setAside(Reservation $reservation, array $caps, array $warnOnly): ?Money
     {
         ksort($caps);
 
-        return $this->transaction(function () use ($reservation, $caps): ?Money {
+        return $this->transaction(function () use ($reservation, $caps, $warnOnly): ?Money {
             $micros = $reservation->amount->micros;
 
             foreach ($caps as $envelope => $cap) {
+                $cap = in_array($envelope, $warnOnly, true) ? null : $cap;
+
                 // The revision makes the row change even for an amount of zero, so that no row changed means no room.
                 $taken = $cap instanceof Money
                     ? $this->write(
