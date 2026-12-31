@@ -496,7 +496,7 @@ Wire it beside the runs:
 |---|---|
 | `GET /missions`, `GET /missions/{id}/diagram` (Mermaid) | `adi_view` |
 | `POST /missions/{id}/start` (`dry_run`) | `adi_run_tasks` |
-| `GET /mission-runs`, `GET /mission-runs/{uuid}` | `adi_view`; answers and reasons to `adi_approve` |
+| `GET /mission-runs`, `GET /mission-runs/{uuid}` | `adi_view`; answers, reasons and why an action failed to `adi_approve`. Each step lists the `failures` of its run |
 | `POST /mission-runs/{uuid}/checkpoints/{step}/approve` and `/refuse`, `/cancel`, `/undo` | `adi_approve`, a signed in person |
 
 Undoing a mission undoes its runs from the one that ended last, and stops at the first that cannot be undone whole. Checking that a person may start a mission is the caller's job, as for a task.
