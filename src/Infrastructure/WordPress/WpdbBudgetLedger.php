@@ -91,8 +91,9 @@ final class WpdbBudgetLedger implements BudgetLedger, BudgetReader, DelegatedBud
             $caps[$this->delegatedEnvelope()] = $this->delegatedMonthly;
         }
 
-        // An agent set to warn goes past its own caps; those of the site still stop it.
-        $warnOnly = $budget->onExceed === OnExceed::Alert ? [$this->agentEnvelope($run->agentId), "run:{$run->id}"] : [];
+        // An agent set to warn goes past its own caps; those of the site still stop it. With no
+        // monthly cap there is nothing to warn about: the cap of a run then stops it.
+        $warnOnly = $budget->onExceed === OnExceed::Alert && $budget->perMonth instanceof Money ? [$this->agentEnvelope($run->agentId), "run:{$run->id}"] : [];
 
         // Outside the transaction: inside it, two runs creating the same row would deadlock.
         foreach (array_keys($caps) as $envelope) {

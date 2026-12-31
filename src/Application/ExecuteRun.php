@@ -424,7 +424,6 @@ final readonly class ExecuteRun
      */
     private function withoutForeignLinks(ModelResponse $response, AgentDefinition $agent, array $messages): ModelResponse
     {
-        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
         $seen = [$agent->instructions];
 
         foreach ($messages as $message) {
@@ -433,12 +432,17 @@ final readonly class ExecuteRun
             }
 
             foreach ($message->toolResults as $result) {
-                $seen[] = (string) json_encode($result->content, $flags);
+                // The strings themselves: an escaped copy would not hold the same addresses.
+                $content = (array) json_decode((string) json_encode([$result->content], JSON_INVALID_UTF8_SUBSTITUTE), true);
+                array_walk_recursive($content, static function (mixed $value) use (&$seen): void {
+                    if (is_string($value)) {
+                        $seen[] = $value;
+                    }
+                });
             }
         }
 
         $seen = implode("\n", $seen);
-        $seen .= "\n".html_entity_decode($seen, ENT_QUOTES | ENT_HTML5);
 
         return new ModelResponse(
             $response->model,
@@ -523,7 +527,7 @@ final readonly class ExecuteRun
 
         $asked = $this->asked($run->id, $position);
         $waiting = [];
-        $influenced = $this->readOutsideContent($run->id, $tools, $position);
+        $influenced = ($run->inputs[Run::OUTSIDE_CONTENT] ?? false) === true || $this->readOutsideContent($run->id, $tools, $position);
 
         foreach ($calls as $index => $call) {
             $tool = $this->definition($tools, $call->ability);

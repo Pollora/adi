@@ -74,3 +74,15 @@ it('writes as the policy says before anything of others was read', function (): 
     expect(($this->run)()->status)->toBe(RunStatus::Completed)
         ->and($this->doubles->executed)->toHaveCount(2);
 });
+
+it('asks a person before a write when the run is handed what others wrote', function (): void {
+    $run = (new StartRun($this->agents, $this->doubles, $this->doubles, $this->doubles, fn () => $this->clock))->start('writer', Trigger::manual(), [Run::OUTSIDE_CONTENT => true]);
+    $this->doubles->answers = [RunDoubles::says('', new ToolCall('1', 'site/write'))];
+    (new ExecuteRun(
+        $this->agents, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles, $this->doubles->approvals,
+        now: fn () => $this->clock,
+    ))->execute($run->id);
+
+    expect($this->doubles->runs[$run->id]->status)->toBe(RunStatus::AwaitingApproval)
+        ->and($this->doubles->executed)->toBe([]);
+});

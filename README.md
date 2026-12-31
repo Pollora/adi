@@ -86,7 +86,7 @@ $reservation = $ledger->reserve($run, $budget, (new CostEstimator($prices))->est
 |---|---|
 | `Stop` (default) | It ends, over budget |
 | `Downgrade` | It carries on with a model of a lower tier the data may still go to, and ends when none fits |
-| `Alert` | It goes past the caps of the agent and of the run; those of the site and of outside assistants still stop it |
+| `Alert` | It goes past the caps of the agent and of the run, and the monthly cap warns; those of the site and of outside assistants still stop it. With no monthly cap, that of the run stops it |
 | `Ask` | Not available yet: it stops |
 
 Prices are per million tokens, in the currency of the budgets. A model with no price is refused. A reservation nobody settles is given back after an hour. Do not call the ledger inside a database transaction of yours: MySQL would commit it.
@@ -270,13 +270,13 @@ A stopped agent refuses new runs, the runs waiting for a worker or an approval a
 
 ### Links
 
-What a model writes, in its answer and in the arguments of its calls, loses the external links it was not given: a link carries data out as soon as something follows it. A link stays when it goes to an allowed domain, or when the run read it, character for character, in its instructions, its inputs or a tool result. Anything else becomes `#link-removed`, and a text that writes a link so as to hide where it goes is removed whole.
+What a model writes, in its answer and in the arguments of its calls, loses the external links it was not given: a link carries data out as soon as something follows it. A link stays when it goes to an allowed domain, or when the run read that whole address, character for character, in its instructions, its inputs or a tool result: a part of it was not given. Addresses are read as a browser reads them (HTML attributes, Markdown destinations, style sheets, tabs and line breaks, missing slashes, the escapes of a JSON answer). Anything else becomes `#link-removed`, and a text that writes a link so as to hide where it goes is removed whole.
 
 `ExecuteRun` takes the allowed domains as a `LinkPolicy`; none by default. `EffectiveSettings::linkDomains()` gives those saved from the admin, which the composer of `ExecuteRun` adds to the domain of the site.
 
 ### Content written by others
 
-An ability that returns what third parties wrote (comments, orders, form entries, pages of other sites) says so in its `meta`: `'untrusted' => true`. Its results reach the model named as data, and once a run has read such content, every write it asks for waits for a person, whatever the approval policy of the agent. A dry run writes nothing and is not held up.
+An ability that returns what third parties wrote (comments, orders, form entries, pages of other sites) says so in its `meta`: `'untrusted' => true`. Its results reach the model named as data, and once a run has read such content, every write it asks for waits for a person, whatever the approval policy of the agent. A dry run writes nothing and is not held up. In a mission, the steps that come after one that read such content are held the same way.
 
 ## Triggers
 

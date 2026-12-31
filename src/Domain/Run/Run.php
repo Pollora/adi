@@ -17,6 +17,9 @@ use Pollora\Adi\Domain\Money;
  */
 final readonly class Run
 {
+    /** The input that says what the run is handed comes from third parties: it writes nothing unseen. */
+    public const string OUTSIDE_CONTENT = 'adi_read_outside_content';
+
     /**
      * @param  array<array-key, mixed>  $inputs
      * @param  int|null  $initiatedBy  The user who asked for the run, whose rights then bound it.
