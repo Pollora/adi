@@ -113,11 +113,39 @@ global $wpdb;
 
 ### Figures and suggestions
 
-`GET /adi/v1/insights` (`adi_view`) gives, for each agent and model over 90 days: runs, calls and failed calls, approvals decided and approved as asked, average cost and time at work. Dry runs are left out. From 20 cases it suggests a smaller or larger tier, or names a model that often fails. It only reads: nothing changes what an agent uses.
+`GET /adi/v1/insights` (`adi_view`) gives, for each agent and model over 90 days: runs, calls and failed calls, approvals decided and approved as asked, average cost and time at work. Dry runs are left out, and only the 2,000 newest runs of the site are read. From 20 cases it suggests a smaller or larger tier, or names a model that often fails. It only reads: nothing changes what an agent uses.
 
 ```php
 (new RestInsights(Adi::agents(), fn () => new ModelInsights(new WpdbRunFacts($wpdb)), $settings->tiers(...)))->register();
 ```
+
+## Evaluations
+
+Declare reference cases, then compare models on them:
+
+```php
+Adi::evaluation('alt-writer')
+    ->case('a photo', ['attachment' => 12], [
+        Expectation::length(20, 125),
+        Expectation::contains('garden'),
+        Expectation::proposes('core/update-media'),
+        Expectation::that('does not start with "image of"', fn (Outcome $o) => ! str_starts_with(strtolower($o->answer), 'image of')),
+        Expectation::judged('Describes what a blind reader needs, without guessing names.'),
+    ]);
+```
+
+```bash
+wp adi eval alt-writer --models=anthropic/claude-haiku-4-5,anthropic/claude-sonnet-4-6 --max-cost=1 --min-score=80 --user=editor
+```
+
+`Expectation::proposes()` sees the abilities that can be simulated: any other never proposes. Each case is a dry run: it reads the site, writes nothing, and its proposals are discarded once checked. Calls are real: they count in the budgets, and `--max-cost` stops further cases. A judged expectation is scored by the expert tier, under the sensitivity of the agent. Text checks use Neuron's assertions; its runner and judge are not used, as they would call a provider outside the budgets and the kill switch. Reports keep figures only, and `GET /adi/v1/evaluations` (`adi_view`) returns the last one of each model. Human judgement is the approval rate of `/adi/v1/insights`.
+
+```php
+(new EvalCommand(Adi::agents(), Adi::evaluations(), $evaluation, $router))->register();
+(new RestEvaluations(Adi::agents(), Adi::evaluations(), fn () => new WpdbEvaluationStore($wpdb)))->register();
+```
+
+`$evaluation` builds `EvaluateAgent` with a `StartRun` given `new NoDispatch`, and an `ExecuteRun` whose router is `ConfiguredModelRouter::only($model, $providers)` for a named model, so that the sensitivity of the agent still excludes providers.
 
 ## Watching runs
 

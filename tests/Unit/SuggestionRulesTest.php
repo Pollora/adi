@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use Pollora\Adi\Application\ModelInsights;
 use Pollora\Adi\Domain\Agent\ModelTier;
 use Pollora\Adi\Domain\Insights\ModelFigures;
+use Pollora\Adi\Domain\Insights\RunFacts;
 use Pollora\Adi\Domain\Insights\Suggestion;
 use Pollora\Adi\Domain\Insights\SuggestionRules;
 use Pollora\Adi\Domain\Insights\SuggestionType;
+use Pollora\Adi\Domain\Port\RunFactReader;
+use Pollora\Adi\Domain\Run\RunEvent;
+use Pollora\Adi\Domain\Run\RunEventType;
 
 it('says only what enough cases support', function (ModelTier $tier, int $decisions, int $approved, array $types): void {
     $tiers = ['small' => ['p/s'], 'standard' => ['p/m'], 'expert' => ['p/l']];
@@ -33,4 +38,21 @@ it('ignores a model the tier no longer holds, and names one that often fails', f
     expect($said)->toHaveCount(1)
         ->and($said[0]->type)->toBe(SuggestionType::FailsOften)
         ->and($said[0]->model)->toBe('p/m');
+});
+
+it('still counts an edited approval as such once the journal is erased of content', function (): void {
+    $event = static fn (RunEventType $type, array $details): RunEvent => (new RunEvent('r', $type, new DateTimeImmutable, $details))->withoutContent();
+    $reader = new class([$event(RunEventType::ModelCalled, ['provider' => 'p', 'model' => 'm']), $event(RunEventType::ApprovalRequested, ['approval' => 'a']), $event(RunEventType::ApprovalDecided, ['approval' => 'a', 'approved' => true, 'edited' => true, 'comment' => 'x'])]) implements RunFactReader
+    {
+        public function __construct(private readonly array $events) {}
+
+        public function since(DateTimeImmutable $since, int $limit): array
+        {
+            return [new RunFacts('a', 0, $this->events)];
+        }
+    };
+
+    $figures = (new ModelInsights($reader))->since(new DateTimeImmutable('-1 day'))['a'][0];
+
+    expect([$figures->model, $figures->decisions, $figures->approved])->toBe(['p/m', 1, 0]);
 });

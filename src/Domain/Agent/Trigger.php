@@ -74,4 +74,14 @@ final readonly class Trigger
     {
         return new self(TriggerType::Mission, $mission);
     }
+
+    /**
+     * Start as a case of a reference dataset.
+     *
+     * @throws InvalidAgentDefinitionException When the name is empty.
+     */
+    public static function evaluation(string $dataset): self
+    {
+        return new self(TriggerType::Evaluation, $dataset);
+    }
 }
