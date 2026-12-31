@@ -39,14 +39,15 @@ final readonly class MissionScheduler
      * @param  Closure(): MissionWorkflow  $workflow
      * @param  Closure(): AdvanceMission  $advance
      * @param  Closure(): MissionStore  $store
-     * @param  Retention  $retention  The same as the runs.
+     * @param  Retention|Closure(): Retention  $retention  The same as the runs. A closure when it is read
+     *                                                     from the database: asked only at a purge.
      */
     public function __construct(
         private Closure $workflow,
         private Closure $advance,
         private Closure $store,
         private MissionWaker $waker,
-        private Retention $retention = new Retention,
+        private Retention|Closure $retention = new Retention,
     ) {}
 
     /**
@@ -109,7 +110,8 @@ final readonly class MissionScheduler
                 ($this->advance)()->collect($mission);
             }
 
-            $store->erase($this->retention->cutoff(new DateTimeImmutable), self::BATCH);
+            $retention = $this->retention instanceof Closure ? ($this->retention)() : $this->retention;
+            $store->erase($retention->cutoff(new DateTimeImmutable), self::BATCH);
         });
     }
 
