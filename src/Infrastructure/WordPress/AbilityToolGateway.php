@@ -463,6 +463,14 @@ final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetAp
      */
     private function unforeseen(WP_Ability $ability, ToolCall $call, Run $run, mixed $input): ToolResult
     {
+        // execute() makes these checks too, but a change written down for a refused call
+        // would read as a write nobody can undo.
+        $refused = $this->checked($ability, $input)['refused'];
+
+        if ($refused !== null) {
+            return $refused instanceof WP_Error ? $this->result($call, $refused) : ToolResult::failure($call, $refused);
+        }
+
         $store = $this->changesetStore();
         $id = $store->begin($run->id, $call, 0, null);
         // An exception leaves it as applying: nobody knows what was done.
