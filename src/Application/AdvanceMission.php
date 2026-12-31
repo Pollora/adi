@@ -114,7 +114,14 @@ final readonly class AdvanceMission
             }
 
             $moved = $this->collected($mission);
-            $moved = $this->readied($moved)->settled(($this->now)());
+            $moved = $this->readied($moved);
+
+            // What a checkpoint passed by itself lets go on.
+            while ($moved->dryRun && $this->passed($moved)) {
+                $moved = $this->readied($moved);
+            }
+
+            $moved = $moved->settled(($this->now)());
 
             if ($this->same($mission, $moved)) {
                 $written = $mission;
@@ -221,7 +228,8 @@ final readonly class AdvanceMission
             }
 
             if ($step->kind === StepKind::Checkpoint) {
-                $mission = $mission->withStep($step->waiting());
+                // A dry run writes nothing, so there is nothing for a person to let through.
+                $mission = $mission->withStep($mission->dryRun ? $step->done() : $step->waiting());
 
                 continue;
             }
@@ -302,6 +310,15 @@ final readonly class AdvanceMission
         $mission = $this->store->find($id);
 
         return $mission instanceof MissionRun && $mission->status->isOver();
+    }
+
+    /**
+     * Whether a step became ready and is still to be claimed.
+     */
+    private function passed(MissionRun $mission): bool
+    {
+        return ! $mission->status->isOver()
+            && array_filter($mission->steps, static fn (StepState $step): bool => $step->status === StepStatus::Pending && $mission->ready($step)) !== [];
     }
 
     private function fail(MissionRun $mission, StepState $step, string $reason): MissionRun

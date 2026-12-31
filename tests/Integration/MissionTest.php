@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Pollora\Adi\AgentBuilder;
 use Pollora\Adi\Application\PurgeRuns;
+use Pollora\Adi\Application\UndoMission;
 use Pollora\Adi\Domain\Exception\AgentStoppedException;
 use Pollora\Adi\Domain\Exception\InvalidStepResultException;
 use Pollora\Adi\Domain\Exception\MissionException;
@@ -12,19 +14,25 @@ use Pollora\Adi\Domain\Run\Retention;
 use Pollora\Adi\Domain\Run\RunEvent;
 use Pollora\Adi\Domain\Run\RunEventType;
 use Pollora\Adi\Domain\Run\RunStatus;
+use Pollora\Adi\Domain\Tool\ToolCall;
 use Pollora\Adi\Infrastructure\Missions\MissionScheduler;
 use Pollora\Adi\Infrastructure\Missions\UnreadableWorkflowException;
 use Pollora\Adi\Infrastructure\Missions\WpdbWorkflowPersistence;
+use Pollora\Adi\Infrastructure\WordPress\AbilityToolGateway;
+use Pollora\Adi\Infrastructure\WordPress\AgentAccount;
+use Pollora\Adi\Infrastructure\WordPress\Capabilities;
 use Pollora\Adi\Infrastructure\WordPress\HookObserver;
 use Pollora\Adi\Infrastructure\WordPress\MissionSchema;
 use Pollora\Adi\Infrastructure\WordPress\RunScheduler;
 use Pollora\Adi\Infrastructure\WordPress\RunSchema;
+use Pollora\Adi\Infrastructure\WordPress\WpdbChangesetStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbConversationStore;
 use Pollora\Adi\Infrastructure\WordPress\WpdbKillSwitch;
 use Pollora\Adi\Infrastructure\WordPress\WpdbRunContent;
 use Pollora\Adi\MissionBuilder;
 
 require_once __DIR__.'/mission.php';
+require_once __DIR__.'/undo.php';
 
 beforeEach(function (): void {
     global $wpdb;
@@ -428,4 +436,60 @@ it('keeps what a step answered when a redacted site purges between two steps', f
     remove_all_actions(RunScheduler::EXECUTE_HOOK);
     remove_all_actions(MissionScheduler::DRIVE_HOOK);
     remove_all_actions(HookObserver::PREFIX.'status_changed');
+});
+
+it('lets checkpoints pass by themselves in a dry run, which writes nothing', function (): void {
+    $site = $this->site;
+    $id = $site->start->start('digest', 1, true)->id;
+    $site->workflow->drive($id);
+    $site->end($id, 'left');
+    $site->end($id, 'right');
+    $site->workflow->drive($id);
+
+    expect($site->steps($id))->toMatchArray(['review' => 'done', 'last' => 'running'])
+        ->and($site->runs->find((string) $site->mission($id)->steps['last']->runId)?->dryRun)->toBeTrue();
+});
+
+it('undoes a mission from the run that ended last', function (): void {
+    global $wpdb;
+
+    (new Capabilities)->install();
+    $site = $this->site;
+    $suffix = bin2hex(random_bytes(6));
+    $name = 'it/undo-'.$suffix;
+    registerUndoableAbility($name);
+    $gateway = new AbilityToolGateway($site->agents, changesets: new WpdbChangesetStore($wpdb));
+
+    foreach (['first-'.$suffix, 'second-'.$suffix] as $agent) {
+        $site->agents->add((new AgentBuilder($agent))->instructions('Write.')->uses($name));
+        $user = get_userdata((new AgentAccount)->id($agent));
+        $user->add_cap('edit_posts');
+        $user->add_cap('edit_others_posts');
+    }
+
+    $post = wp_insert_post(['post_title' => 'Old', 'post_status' => 'draft']);
+    $site->missions->add((new MissionBuilder('rename'))->step('one', 'first-'.$suffix)->step('two', 'second-'.$suffix));
+    $id = $site->begin('rename');
+
+    // The second declared writes first and ends first: its title is under the other.
+    foreach (['two' => 'Under', 'one' => 'Over'] as $step => $title) {
+        $run = $site->runs->find((string) $site->mission($id)->steps[$step]->runId);
+        expect($gateway->execute(new ToolCall($step, $name, ['id' => $post, 'field' => 'post_title', 'value' => $title], position: 1, index: 0), $run)->error)->toBeNull();
+        $site->end($id, $step);
+        sleep(1);
+    }
+
+    $site->workflow->drive($id);
+    $person = wp_insert_user(['user_login' => 'editor-'.$suffix, 'user_pass' => wp_generate_password(), 'role' => 'editor']);
+    $undo = new UndoMission($site->store, $site->runs, new WpdbChangesetStore($wpdb), new AgentAccount, undoRun());
+
+    expect(fn () => $undo->undo($id, 0))->toThrow(MissionException::class);
+
+    $done = $undo->undo($id, $person);
+    clean_post_cache($post);
+
+    expect(array_keys($done))->toBe(['one', 'two'])
+        ->and(get_post($post)->post_title)->toBe('Old')
+        // Nothing is left to undo.
+        ->and($undo->undo($id, $person))->toBe([]);
 });
