@@ -32,6 +32,7 @@ use Pollora\Adi\Domain\Port\PendingChangesets;
 use Pollora\Adi\Domain\Port\RunStore;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Domain\Run\RunStatus;
+use Throwable;
 
 /**
  * Runs the reference cases of an agent on one model, and reports quality and cost.
@@ -87,22 +88,21 @@ final readonly class EvaluateAgent
             $run = $this->carry($dataset->agentId, $dataset->name, $case->inputs, $evaluation.'-'.$case->name, $model, $initiatedBy);
             $spent += $run->cost->micros;
 
-            // A budget or a stop says nothing of the model: the case was not run.
-            if (in_array($run->status, [RunStatus::BudgetExceeded, RunStatus::Cancelled], true)) {
-                $stopped = (string) $run->reason;
+            // Whatever happens next, what the case proposed is not left to be applied.
+            try {
+                // A budget or a stop says nothing of the model, nor does an answer that never
+                // came: no model, no price or a provider that fails. The case was not run.
+                if (in_array($run->status, [RunStatus::BudgetExceeded, RunStatus::Cancelled], true)
+                    || ($run->status !== RunStatus::Completed && ! $this->answered($run->id))) {
+                    $stopped = (string) $run->reason;
 
-                break;
+                    break;
+                }
+
+                $results = $run->status === RunStatus::Completed ? $this->check($dataset, $case, $run, $evaluation, $initiatedBy, $spent, $stopped) : [];
+            } finally {
+                $this->discard($run->id);
             }
-
-            // Nothing answered: no model, no price or a provider that fails. That is no score.
-            if ($run->status !== RunStatus::Completed && ! $this->answered($run->id)) {
-                $stopped = (string) $run->reason;
-
-                break;
-            }
-
-            $results = $run->status === RunStatus::Completed ? $this->check($dataset, $case, $run, $evaluation, $initiatedBy, $spent, $stopped) : [];
-            $this->discard($run->id);
 
             if ($stopped !== '') {
                 break;
@@ -170,7 +170,14 @@ final readonly class EvaluateAgent
 
         foreach ($case->expectations as $rank => $expectation) {
             if ($expectation->type !== ExpectationType::Judged) {
-                $results[] = $this->checker->check($expectation, $outcome);
+                // A rule of the site that breaks says nothing of the model.
+                try {
+                    $results[] = $this->checker->check($expectation, $outcome);
+                } catch (Throwable $error) {
+                    $stopped = sprintf('The check "%s" failed (%s).', $expectation->label, $error::class);
+
+                    return [];
+                }
 
                 continue;
             }

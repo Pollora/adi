@@ -154,3 +154,32 @@ it('has another model judge an answer, and counts what that costs', function (st
     'not enough' => ['{"score":0.5,"reason":"Flat."}', [1, 0, 0.5, 60]],
     'no verdict' => ['I like it.', [0, 0, 0.0, 60]],
 ]);
+
+it('leaves no proposal of a case cut short, and gives it no score', function (): void {
+    $this->datasets->dataset('writer')->case('one', [], [Expectation::json()]);
+    $this->doubles->answers = [
+        RunDoubles::says('', new ToolCall('1', 'site/write')),
+        function (): ModelResponse {
+            $this->doubles->stop();
+
+            return RunDoubles::says('', new ToolCall('2', 'site/write'));
+        },
+    ];
+
+    $report = ($this->evaluate)();
+
+    expect($report->ran)->toBe(0)
+        ->and($this->changes->discarded)->toBe([0]);
+});
+
+it('stops by name on a check that breaks, keeps what ran and leaves no proposal', function (): void {
+    $this->datasets->dataset('writer')
+        ->case('one', [1], [Expectation::json()])
+        ->case('two', [2], [Expectation::that('is fine', static fn (): bool => throw new LogicException('secret'))]);
+    $this->doubles->answers = [RunDoubles::says('{}'), RunDoubles::says('', new ToolCall('1', 'site/write')), RunDoubles::says()];
+
+    $report = ($this->evaluate)();
+
+    expect([$report->ran, $report->cost, $report->stopped])->toBe([1, 90, 'The check "is fine" failed (LogicException).'])
+        ->and($this->changes->discarded)->toBe([0]);
+});
