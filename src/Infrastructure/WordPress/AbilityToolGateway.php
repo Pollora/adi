@@ -98,9 +98,8 @@ final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetAp
                 continue;
             }
 
-            $annotations = (array) ($ability->get_meta()['annotations'] ?? []);
-
-            $effect = $this->effectOf($annotations);
+            $meta = $ability->get_meta();
+            $effect = $this->effectOf((array) ($meta['annotations'] ?? []));
 
             $tools[] = new ToolDefinition(
                 $name,
@@ -108,6 +107,8 @@ final class AbilityToolGateway implements CallReview, ChangePreview, ChangesetAp
                 $ability->get_input_schema(),
                 $effect,
                 reversible: $effect === ToolEffect::Reads || ($this->previews($ability) && $this->restores($ability)),
+                // Anything but false: an ability that says more than yes or no is not taken at its word.
+                untrusted: ($meta['untrusted'] ?? false) !== false,
             );
         }
 
