@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pollora\Adi;
 
 use Closure;
+use Pollora\Adi\Domain\Evaluation\Dataset;
 use Pollora\Adi\Domain\Model\ModelPrice;
 use Pollora\Adi\Domain\Run\Run;
 use Pollora\Adi\Testing\AdiFake;
@@ -22,6 +23,8 @@ final class Adi
     private static ?AgentRegistry $agents = null;
 
     private static ?MissionRegistry $missions = null;
+
+    private static ?EvaluationRegistry $evaluations = null;
 
     private static ?AdiFake $fake = null;
 
@@ -45,6 +48,22 @@ final class Adi
     public static function agents(): AgentRegistry
     {
         return self::$agents ??= new AgentRegistry;
+    }
+
+    /**
+     * The reference cases of an agent, to chain `case()` on. Measured with `wp adi eval`.
+     */
+    public static function evaluation(string $agent, string $dataset = 'default'): Dataset
+    {
+        return self::evaluations()->dataset($agent, $dataset);
+    }
+
+    /**
+     * Every dataset declared so far.
+     */
+    public static function evaluations(): EvaluationRegistry
+    {
+        return self::$evaluations ??= new EvaluationRegistry;
     }
 
     /**
@@ -76,6 +95,7 @@ final class Adi
 
         if (! $registry instanceof AgentRegistry) {
             self::$missions = null;
+            self::$evaluations = null;
         }
 
         self::$fake = null;

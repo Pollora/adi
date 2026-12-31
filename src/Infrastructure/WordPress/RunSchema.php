@@ -13,7 +13,7 @@ use wpdb;
  */
 final class RunSchema
 {
-    private const string VERSION = '6';
+    private const string VERSION = '7';
 
     private const string VERSION_OPTION = 'pollora_adi_runs_version';
 
@@ -148,8 +148,29 @@ final class RunSchema
             $collate,
         ));
 
+        dbDelta(sprintf(
+            'CREATE TABLE %s (
+                id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                agent_id varchar(191) NOT NULL,
+                dataset varchar(64) NOT NULL,
+                model varchar(191) NOT NULL,
+                cases int(10) unsigned NOT NULL,
+                ran int(10) unsigned NOT NULL,
+                passed int(10) unsigned NOT NULL,
+                score int(10) unsigned NOT NULL,
+                cost bigint(20) unsigned NOT NULL,
+                seconds int(10) unsigned NOT NULL,
+                stopped text NOT NULL,
+                run_at datetime NOT NULL,
+                PRIMARY KEY  (id),
+                KEY agent (agent_id, dataset)
+            ) ENGINE=InnoDB %s;',
+            $this->evaluations(),
+            $collate,
+        ));
+
         // dbDelta() reports nothing on failure: look for the tables before recording that they are there.
-        foreach ([$this->runs(), $this->events(), $this->messages(), $this->approvals(), $this->changesets()] as $table) {
+        foreach ([$this->runs(), $this->events(), $this->messages(), $this->approvals(), $this->changesets(), $this->evaluations()] as $table) {
             if ($this->database->get_var($this->database->prepare('SHOW TABLES LIKE %s', $this->database->esc_like($table))) !== $table) {
                 throw RunStoreException::missingTable($table);
             }
@@ -204,5 +225,13 @@ final class RunSchema
     public function changesets(): string
     {
         return $this->database->prefix.'adi_changesets';
+    }
+
+    /**
+     * Table of the evaluation reports, prefixed for this site.
+     */
+    public function evaluations(): string
+    {
+        return $this->database->prefix.'adi_evaluations';
     }
 }

@@ -331,6 +331,7 @@ final class WpdbRunStore implements RunReader, RunSearch, RunStore
             TriggerType::Command => Trigger::command($name),
             TriggerType::Manual => Trigger::manual(),
             TriggerType::Mission => Trigger::mission($name),
+            TriggerType::Evaluation => Trigger::evaluation($name),
         };
         $utc = new DateTimeZone('UTC');
 

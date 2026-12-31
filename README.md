@@ -119,6 +119,34 @@ global $wpdb;
 (new RestInsights(Adi::agents(), fn () => new ModelInsights(new WpdbRunFacts($wpdb)), $settings->tiers(...)))->register();
 ```
 
+## Evaluations
+
+Declare reference cases, then compare models on them:
+
+```php
+Adi::evaluation('alt-writer')
+    ->case('a photo', ['attachment' => 12], [
+        Expectation::length(20, 125),
+        Expectation::contains('garden'),
+        Expectation::proposes('core/update-media'),
+        Expectation::that('does not start with "image of"', fn (Outcome $o) => ! str_starts_with(strtolower($o->answer), 'image of')),
+        Expectation::judged('Describes what a blind reader needs, without guessing names.'),
+    ]);
+```
+
+```bash
+wp adi eval alt-writer --models=anthropic/claude-haiku-4-5,anthropic/claude-sonnet-4-6 --max-cost=1 --min-score=80 --user=editor
+```
+
+Each case is a dry run: it reads the site, writes nothing, and its proposals are discarded once checked. Calls are real: they count in the budgets, and `--max-cost` stops further cases. A judged expectation is scored by the expert tier, under the sensitivity of the agent. Text checks use Neuron's assertions; its runner and judge are not used, as they would call a provider outside the budgets and the kill switch. Reports keep figures only, and `GET /adi/v1/evaluations` (`adi_view`) returns the last one of each model. Human judgement is the approval rate of `/adi/v1/insights`.
+
+```php
+(new EvalCommand(Adi::agents(), Adi::evaluations(), $evaluation, $router))->register();
+(new RestEvaluations(Adi::agents(), Adi::evaluations(), fn () => new WpdbEvaluationStore($wpdb)))->register();
+```
+
+`$evaluation` builds `EvaluateAgent` with a `StartRun` whose dispatcher sends nothing, and an `ExecuteRun` whose router is `new ConfiguredModelRouter([$tier => [$model]], $providers)` for a named model, so that the sensitivity of the agent still excludes providers.
+
 ## Watching runs
 
 `ObservedRunJournal` stores each fact, then tells observers. With `HookObserver`, each one is a WordPress action, `pollora/adi/<type>`, that receives the `RunEvent`: `status_changed`, `model_called`, `tool_started`, `tool_called`, `approval_requested`, `approval_decided` and `changeset_applied`.
